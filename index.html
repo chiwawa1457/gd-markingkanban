@@ -43,6 +43,12 @@
     background:var(--card); border:1px solid var(--line); border-radius:10px;
     padding:11px 14px; display:flex; align-items:center; gap:18px; flex-wrap:wrap;
     box-shadow:0 1px 3px rgba(18,57,92,.05);
+    position:sticky; top:0; z-index:90;
+    transition:box-shadow .18s ease, border-color .18s ease;
+  }
+  .toolbar.stuck{
+    box-shadow:0 10px 22px rgba(11,31,51,.16); border-color:#C9D6E4;
+    border-top-left-radius:0; border-top-right-radius:0;
   }
   .tbgroup{display:flex; align-items:center; gap:8px;}
   .tbgroup>span{font-size:12px; color:var(--muted); letter-spacing:.4px;}
@@ -164,7 +170,9 @@
     .hright{justify-content:flex-start; gap:7px;}
     .hchip{padding:5px 9px; font-size:11px; border-radius:5px;}
     .hchip b{font-size:14px; margin-left:4px;}
-    .toolbar{padding:9px 10px; gap:9px; border-radius:8px;}
+    .toolbar{padding:8px 10px; gap:7px 9px; border-radius:8px;}
+    .toolbar.stuck{border-radius:0; box-shadow:0 6px 14px rgba(11,31,51,.15);}
+    .toolbar .tbright{display:none;}
     .tbgroup{gap:6px;}
     .tbgroup>span{font-size:11.5px;}
     .seg button{padding:6px 10px; font-size:12px;}
@@ -1292,6 +1300,22 @@ setInterval(()=>{
     .map(id=>{ const el=document.getElementById(id); return el ? el.clientWidth : 0; });
   if (w.some((v,i)=> v && Math.abs(v-cw[i])>2)) resizeAll();
 }, 1200);
+
+/* 筛选栏吸顶：滚出顶部后加阴影，提示"已冻结" */
+(function(){
+  var tb = document.querySelector('.toolbar');
+  if (!tb) return;
+  var tick = false;
+  function upd(){
+    tick = false;
+    var top = tb.getBoundingClientRect().top;
+    tb.classList.toggle('stuck', window.pageYOffset > 24 && top <= 1.5);
+  }
+  function onScroll(){ if (!tick){ tick = true; requestAnimationFrame(upd); } }
+  window.addEventListener('scroll', onScroll, {passive:true});
+  window.addEventListener('resize', upd);
+  upd();
+})();
 
 bindUI();
 update();
