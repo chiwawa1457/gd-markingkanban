@@ -46,6 +46,7 @@
     position:sticky; top:0; z-index:90;
     transition:box-shadow .18s ease, border-color .18s ease;
   }
+  #selMon{min-width:96px;}
   .toolbar.stuck{
     box-shadow:0 10px 22px rgba(11,31,51,.16); border-color:#C9D6E4;
     border-top-left-radius:0; border-top-right-radius:0;
@@ -262,7 +263,9 @@
       <div class="seg" id="segMode">
         <button data-mode="cum" class="on">年累累计</button>
         <button data-mode="mon">当月单月</button>
+        <button data-mode="sel">累计至指定月</button>
       </div>
+      <select id="selMon" class="monSel" style="display:none"></select>
     </div>
     <div class="tbright">
       <span><i class="dot"></i>交互提示：点击排名条 / 气泡 / 地市条可切换对象</span>
@@ -340,7 +343,7 @@
     <!-- 险企对比 -->
     <div class="card sp12" style="min-height:540px">
       <h2>险企对比
-        <span class="hint" style="margin-left:8px">自选 2–6 家 · 规模、结构、增速横向对比（表格为年累口径）</span>
+        <span class="hint" style="margin-left:8px">自选 2–6 家 · 规模、结构、增速横向对比（全省口径）</span>
         <select id="selCmpAdd" style="width:186px; font-weight:400; margin-left:auto"></select>
       </h2>
       <div class="chips" id="cmpChips"></div>
@@ -422,8 +425,15 @@ const METRICS = D.meta.metrics, CHANNELS = D.meta.channels;
 const CITIES = D.meta.cities, COMPANIES = D.meta.companies;
 
 const isNarrow = ()=> Math.min(window.innerWidth||9999, document.documentElement.clientWidth||9999) < 760;
-const S = { ch:'银保渠道', region:'全省', mi:3, mode:'cum', top:12, comp:'中信保诚',
+const S = { ch:'银保渠道', region:'全省', mi:3, mode:'cum', mon:M, top:12, comp:'中信保诚',
             branch:'全市场', cmpSet:['中信保诚','平安人寿','中国人寿','中邮保险'] };
+
+/* 口径：cum=年累累计（截至报告月）；mon=当月单月；sel=累计至指定月份（年初至该月） */
+const isMon = ()=> S.mode === 'mon';
+const idxN = ()=> S.mode === 'sel' ? (Y0 + Math.min(Math.max(S.mon||M,1),M) - 1) : CUR;
+const idxPY = ()=> idxN() - 12;
+const idxPM = ()=> idxN() - 1;
+const modeTxt = ()=> S.mode === 'cum' ? '年累' : (S.mode === 'mon' ? '当月' : '截至' + (S.mon||M) + '月累计');
 
 /* ---------- 基础取值 ---------- */
 function baseSeries(){
@@ -437,7 +447,7 @@ function monAt(series, i){
   if (m === 0) return series.c[i][S.mi] || 0;
   return (series.c[i][S.mi] || 0) - (series.c[i-1][S.mi] || 0);
 }
-function valueAt(series, i){ return S.mode === 'cum' ? cum(series, i) : monAt(series, i); }
+function valueAt(series, i){ return isMon() ? monAt(series, i) : cum(series, i); }
 function yi(v){ return v / 10000; }
 function fmtYi(v, d=2){ return (v/10000).toFixed(d); }
 function pct(v, d=1){ if (!isFinite(v)) return '—'; return (v*100).toFixed(d) + '%'; }
@@ -460,26 +470,28 @@ function cityCompSeries(c, region){
   return {c: full};
 }
 
-/* 公司在该区域下的当前值：全省用 comp；地市用 cell 快照 */
+/* 公司在该区域下的当前值：全省用 comp；地市优先用 cc 的 36 个月序列（兼容各月份） */
 function compValueAt(c, i){
   if (S.region === '全省'){
-    const s = compSeries(c);
-    return S.mode === 'cum' ? (s.c[i][S.mi]||0) : (i%12===0 ? (s.c[i][S.mi]||0) : (s.c[i][S.mi]||0)-(s.c[i-1][S.mi]||0));
+    const s = compSeries(c); if (!s) return 0;
+    return isMon() ? monAt(s, i) : (s.c[i][S.mi] || 0);
   }
+  const cs = cityCompSeries(c, S.region);
+  if (cs) return isMon() ? monAt(cs, i) : (cs.c[i][S.mi] || 0);
   const cell = (D.cell[S.ch][S.region]||{})[c];
   if (!cell) return 0;
   const arr = (i === CUR) ? cell.a : (i === I2510 ? cell.y : (i === CUR-1 ? cell.p : null));
   if (!arr) return NaN;
   let v = arr[S.mi] || 0;
-  if (S.mode === 'mon' && i === CUR) v = v - (cell.p[S.mi]||0);
-  if (S.mode === 'mon' && i === I2510) return NaN;
+  if (isMon() && i === CUR) v = v - (cell.p[S.mi]||0);
+  if (isMon() && i === I2510) return NaN;
   return v;
 }
 
 /* 当前区域市场合计 */
 function marketTotal(i){
   const s = baseSeries();
-  return S.mode === 'cum' ? (s.c[i][S.mi]||0) : monAt(s, i);
+  return isMon() ? monAt(s, i) : (s.c[i][S.mi]||0);
 }
 
 /* ---------- 排名 ---------- */
@@ -490,20 +502,30 @@ function rankList(i){
     COMPANIES.forEach(c=>{
       const s = compSeries(c); if (!s) return;
       const v = valueAt(s, i);
-      const prev = S.mode === 'cum' ? (s.c[I2510][S.mi] || 0) : monAt(s, I2510);
+      const prev = isMon() ? monAt(s, i-12) : (s.c[i-12][S.mi] || 0);
       if (v > 0.5) rows.push({name:c, v, share:v/total, yoy:growth(v, prev)});
     });
   } else {
-    const cellMap = D.cell[S.ch][S.region] || {};
-    Object.keys(cellMap).forEach(c=>{
-      const cell = cellMap[c];
-      let v = cell.a[S.mi] || 0;
-      if (S.mode === 'mon') v = v - (cell.p[S.mi] || 0);
-      if (v > 0.5){
-        const prev = S.mode === 'cum' ? (cell.y[S.mi] || 0) : NaN;
-        rows.push({name:c, v, share:v/total, yoy:growth(v, prev)});
-      }
-    });
+    const cm = (D.cc && D.cc[S.ch] && D.cc[S.ch][S.region]);
+    if (cm){
+      Object.keys(cm).forEach(c=>{
+        const cs = cityCompSeries(c, S.region); if (!cs) return;
+        const v = valueAt(cs, i);
+        const prev = isMon() ? monAt(cs, i-12) : (cs.c[i-12][S.mi] || 0);
+        if (v > 0.5) rows.push({name:c, v, share:v/total, yoy:growth(v, prev)});
+      });
+    } else {
+      const cellMap = D.cell[S.ch][S.region] || {};
+      Object.keys(cellMap).forEach(c=>{
+        const cell = cellMap[c];
+        let v = cell.a[S.mi] || 0;
+        if (isMon()) v = v - (cell.p[S.mi] || 0);
+        if (v > 0.5){
+          const prev = isMon() ? NaN : (cell.y[S.mi] || 0);
+          rows.push({name:c, v, share:v/total, yoy:growth(v, prev)});
+        }
+      });
+    }
   }
   rows.sort((a,b)=>b.v-a.v);
   rows.forEach((r,idx)=>{
@@ -516,35 +538,39 @@ function rankList(i){
 /* ---------- KPI ---------- */
 function renderKPI(){
   const s = baseSeries();
-  const cur = marketTotal(CUR);
-  const prevY = S.mode==='cum' ? (s.c[I2510][S.mi]||0) : monAt(s, I2510);
-  const prevM = monAt(s, CUR-1);
+  const ci = idxN(), py = idxPY(), pm = idxPM();
+  const cur = marketTotal(ci);
+  const prevY = isMon() ? monAt(s, py) : (s.c[py][S.mi]||0);
+  const prevM = monAt(s, pm);
   const yoy = growth(cur, prevY);
-  const cumMoM = growth(s.c[CUR][S.mi]||0, s.c[CUR-1][S.mi]||0);
-  const monMoM = growth(monAt(s, CUR), prevM);
-  const mom = S.mode==='cum' ? cumMoM : monMoM;
-  const rows = rankList(CUR);
+  const cumMoM = pm >= 0 ? growth(s.c[ci][S.mi]||0, s.c[pm][S.mi]||0) : NaN;
+  const monMoM = growth(monAt(s, ci), prevM);
+  const mom = isMon() ? monMoM : cumMoM;
+  const rows = rankList(ci);
   const n = rows.length;
   const sumRows = rows.reduce((a,b)=>a+b.v,0) || 1;
   const top3 = rows.slice(0,3).reduce((a,b)=>a+b.v,0)/sumRows;
   const top10 = rows.slice(0,10).reduce((a,b)=>a+b.v,0)/sumRows;
   const metricName = METRICS[S.mi];
   const scope = S.region === '全省' ? '全省' : S.region;
-  const modeName = S.mode === 'cum' ? '年累' : '当月';
+  const modeName = modeTxt();
+  const mNum = S.mode === 'sel' ? (S.mon||M) : M;
+  const monLab = `${Y}年${S.mode==='sel' ? (S.mon||M) : M}月`;
+  const momLab = isMon() ? '当月环比' : (S.mode==='sel' ? '较上月累计' : '累计环比');
 
   const kpiHtml = [
     `<div class="kpi"><div class="lab">${scope} · ${S.ch} · ${metricName}（${modeName}）</div>
       <div class="num">${fmtYi(cur)}<small>亿元</small></div>
-      <div class="sub"><span class="tag ${cls(mom)}">${S.mode==='cum'?'累计环比':'当月环比'} ${signed(mom)}</span><span>上年同期 ${fmtYi(prevY)} 亿</span></div></div>`,
-    `<div class="kpi"><div class="lab">同比增速（对比 2025年${S.mode==='cum'?'同期':'10月'}）</div>
+      <div class="sub"><span class="tag ${cls(mom)}">${momLab} ${signed(mom)}</span><span>上年同期 ${fmtYi(prevY)} 亿</span></div></div>`,
+    `<div class="kpi"><div class="lab">同比增速（对比 ${Y-1}年${S.mode==='sel'?mNum+'月同期':'同期'}）</div>
       <div class="num ${cls(yoy)}">${signed(yoy)}</div>
-      <div class="sub"><span>增量 ${(yi(cur)-yi(prevY)).toFixed(2)} 亿</span><span>${S.region==='全省'?'覆盖 20 个地市':'占全省 '+pct(cur/(D.mkt[S.ch].c[CUR][S.mi]||1),2)}</span></div></div>`,
-    `<div class="kpi"><div class="lab">${S.mode==='cum'?'当月单月保费（2026年10月）':'年累累计保费（2026年1-10月）'}</div>
-      <div class="num">${fmtYi(S.mode==='cum'?monAt(s,CUR):(s.c[CUR][S.mi]||0))}<small>亿元</small></div>
-      <div class="sub"><span class="tag ${cls(S.mode==='cum'?growth(monAt(s,CUR), monAt(s,I2510)):cumMoM)}">${S.mode==='cum'?'单月同比':'累计环比'} ${signed(S.mode==='cum'?growth(monAt(s,CUR), monAt(s,I2510)):cumMoM)}</span><span>${S.mode==='cum'?'单月环比 '+signed(monMoM):'累计同比 '+signed(growth(s.c[CUR][S.mi]||0, s.c[I2510][S.mi]||0))}</span></div></div>`,
+      <div class="sub"><span>增量 ${(yi(cur)-yi(prevY)).toFixed(2)} 亿</span><span>${S.region==='全省'?'覆盖 20 个地市':'占全省 '+pct(cur/(D.mkt[S.ch].c[ci][S.mi]||1),2)}</span></div></div>`,
+    `<div class="kpi"><div class="lab">${isMon() ? `累计保费（${Y}年1-${M}月）` : `当月单月保费（${monLab}）`}</div>
+      <div class="num">${fmtYi(isMon() ? (s.c[ci][S.mi]||0) : monAt(s,ci))}<small>亿元</small></div>
+      <div class="sub"><span class="tag ${cls(isMon()?cumMoM:growth(monAt(s,ci), monAt(s,py)))}">${isMon()?'累计环比':'单月同比'} ${signed(isMon()?cumMoM:growth(monAt(s,ci), monAt(s,py)))}</span><span>${isMon()?'累计同比 '+signed(growth(s.c[ci][S.mi]||0, s.c[py][S.mi]||0)):'单月环比 '+signed(monMoM)}</span></div></div>`,
     `<div class="kpi"><div class="lab">${S.region==='全省'?'市场集中度':'占全省比重'}</div>
-      <div class="num">${S.region==='全省'?pct(top3):pct(marketTotal(CUR)/(D.mkt[S.ch].c[CUR][S.mi]||1),2)}</div>
-      <div class="sub">${S.region==='全省'?`<span>TOP3 份额 ${pct(top3)}</span><span>TOP10 ${pct(top10)}</span>`:`<span>全省 ${fmtYi(D.mkt[S.ch].c[CUR][S.mi])} 亿</span>`}</div></div>`,
+      <div class="num">${S.region==='全省'?pct(top3):pct(marketTotal(ci)/(D.mkt[S.ch].c[ci][S.mi]||1),2)}</div>
+      <div class="sub">${S.region==='全省'?`<span>TOP3 份额 ${pct(top3)}</span><span>TOP10 ${pct(top10)}</span>`:`<span>全省 ${fmtYi(D.mkt[S.ch].c[ci][S.mi])} 亿</span>`}</div></div>`,
     `<div class="kpi alt"><div class="lab">有保费机构数 / 我司位置</div>
       <div class="num">${n}<small>家</small></div>
       <div class="sub" id="kpiMine"></div></div>`,
@@ -553,7 +579,7 @@ function renderKPI(){
 
   // 我司
   const mine = rows.find(r=>r.name==='中信保诚');
-  const mineCell = mine ? `<span class="tag ${cls(mine.yoy)}">中信保诚 ${S.mode==='cum'?'年累':'当月'} 第${mine.rank}位 / 份额 ${pct(mine.share)} / 同比 ${signed(mine.yoy)}</span>`
+  const mineCell = mine ? `<span class="tag ${cls(mine.yoy)}">中信保诚 ${modeName} 第${mine.rank}位 / 份额 ${pct(mine.share)} / 同比 ${signed(mine.yoy)}</span>`
                         : `<span>中信保诚在本区域无保费</span>`;
   document.getElementById('kpiMine').innerHTML = mineCell;
 }
@@ -563,9 +589,10 @@ let chartTrend;
 function renderTrend(){
   const nar = isNarrow();
   const s = baseSeries();
+  const nM = S.mode === 'sel' ? (S.mon||M) : M;      // 指定月份口径下曲线截到该月
   const idx26 = [], idx25 = [], idx24 = [];
-  for (let m=0; m<M; m++){ idx26.push(Y0+m); idx25.push(PY0+m); idx24.push(P2Y0+m); }
-  const rd = i=> S.mode==='cum' ? ((s.c[i]||[0,0,0,0,0,0])[S.mi]||0) : monAt(s,i);
+  for (let m=0; m<nM; m++){ idx26.push(Y0+m); idx25.push(PY0+m); idx24.push(P2Y0+m); }
+  const rd = i=> isMon() ? monAt(s,i) : ((s.c[i]||[0,0,0,0,0,0])[S.mi]||0);
   const raw26 = idx26.map(rd), raw25 = idx25.map(rd), raw24 = idx24.map(rd);
   const a26 = raw26.map(v=> +(v/10000).toFixed(2));
   const a25 = raw25.map(v=> +(v/10000).toFixed(2));
@@ -590,7 +617,7 @@ function renderTrend(){
     xAxis:{type:'category', data: idx26.map(i=> (i%12+1)+'月'), axisLine:{lineStyle:{color:'#DCE4EE'}}, axisTick:{show:false},
       axisLabel:{color:'#6B7A8C',fontSize:11}},
     yAxis:[
-      {type:'value', name:S.mode==='cum'?'累计（亿元）':'单月（亿元）', nameTextStyle:{color:'#8494A6',fontSize:11,align:'left'},
+      {type:'value', name:isMon()?'单月（亿元）':'累计（亿元）', nameTextStyle:{color:'#8494A6',fontSize:11,align:'left'},
        splitLine:{lineStyle:{color:'#EDF2F8'}}, axisLabel:{color:'#6B7A8C',fontSize:11}},
 
     ],
@@ -603,17 +630,25 @@ function renderTrend(){
     ]
   }, true);
   document.getElementById('trendHint').innerHTML =
-    `${S.region} · ${S.ch} · ${METRICS[S.mi]} ｜ 实线 ${Y}，虚线 ${Y-1}，点线 ${Y-2}（同期口径）`;
+    `${S.region} · ${S.ch} · ${METRICS[S.mi]} ｜ ${S.mode==='sel'?'截至'+nM+'月 ｜ ':''}实线 ${Y}，虚线 ${Y-1}，点线 ${Y-2}（同期口径）`;
 }
 
 /* ---------- 公司排名 ---------- */
 let chartRank;
+const MINE = '中信保诚';
 function renderRank(){
-  const rows = rankList(CUR).slice(0, S.top);
+  const ci = idxN();
+  const full = rankList(ci);
+  const rows = full.slice(0, S.top);
+  // 我司若不在 TOP 内，补一条到末位，保证红色标记始终可见
+  const mineRow = full.find(r=> r.name === MINE);
+  if (mineRow && !rows.some(r=> r.name === MINE)) rows.push(mineRow);
+
   const names = rows.map(r=>r.name).reverse();
   const vals = rows.map(r=>+(r.v/10000).toFixed(2)).reverse();
   const yoy = rows.map(r=> isFinite(r.yoy) ? +(r.yoy*100).toFixed(1) : null).reverse();
   const share = rows.map(r=> +(r.share*100).toFixed(2)).reverse();
+  const isMine = idx=> names[idx] === MINE;
 
   chartRank = chartRank || echarts.init(document.getElementById('cRank'));
   chartRank.setOption({
@@ -621,43 +656,49 @@ function renderRank(){
       textStyle:{color:'#EAF3F9',fontSize:12},
       formatter: p=>{
         const i = p[0].dataIndex, r = rows[rows.length-1-i];
-        return `<b>${r.name}</b><br/>排名：第 ${r.rank} 位<br/>规模：${(r.v/10000).toFixed(2)} 亿<br/>份额：${(r.share*100).toFixed(2)}%<br/>同比：${isFinite(r.yoy)?signed(r.yoy):'—'}`;
+        return `<b>${r.name}</b>${r.name===MINE?'　<span style="color:#FF8F80">我司</span>':''}<br/>排名：第 ${r.rank} 位<br/>规模：${(r.v/10000).toFixed(2)} 亿<br/>份额：${(r.share*100).toFixed(2)}%<br/>同比：${isFinite(r.yoy)?signed(r.yoy):'—'}`;
       }},
     grid:{left:92, right:74, top:16, bottom:14},
     xAxis:{type:'value', splitLine:{lineStyle:{color:'#EDF2F8'}}, axisLabel:{color:'#8494A6',fontSize:10}, max: v=> Math.ceil(v.max*1.22)},
     yAxis:{type:'category', data:names, axisLine:{show:false}, axisTick:{show:false},
-      axisLabel:{color:'#33475C',fontSize:11.5, margin:8}},
+      axisLabel:{color:'#33475C',fontSize:11.5, margin:8,
+        formatter: v=> v === MINE ? '{mine|'+v+'}' : v,
+        rich:{ mine:{color:'#B93A2E', fontWeight:600, fontSize:11.5} }}},
     series:[
       {name:'规模', type:'bar', data: vals, barWidth:'58%',
-       itemStyle:{borderRadius:[0,3,3,0], color: p=> p.dataIndex >= rows.length-3
-          ? new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#1B4A72'},{offset:1,color:'#3AA6C9'}])
-          : new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#12395C'},{offset:1,color:'#2F7DBD'}])},
-       label:{show:true, position:'right', fontSize:10.5, color:'#6B7A8C',
-         formatter: p=> `${vals[p.dataIndex]} 亿  ${yoy[p.dataIndex]==null?'':(yoy[p.dataIndex]>0?'▲':'▼')+Math.abs(yoy[p.dataIndex])+'%'}`}},
+       itemStyle:{borderRadius:[0,3,3,0], color: p=> isMine(p.dataIndex)
+          ? new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#8E2418'},{offset:1,color:'#E08B7C'}])
+          : (p.dataIndex >= rows.length-3
+            ? new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#1B4A72'},{offset:1,color:'#3AA6C9'}])
+            : new echarts.graphic.LinearGradient(0,0,1,0,[{offset:0,color:'#12395C'},{offset:1,color:'#2F7DBD'}]))},
+       label:{show:true, position:'right', fontSize:10.5,
+         formatter: p=> `{${isMine(p.dataIndex)?'mine':'nm'}|${vals[p.dataIndex]} 亿  ${yoy[p.dataIndex]==null?'':(yoy[p.dataIndex]>0?'▲':'▼')+Math.abs(yoy[p.dataIndex])+'%'}${isMine(p.dataIndex)?'　第'+(rows[rows.length-1-p.dataIndex].rank)+'位':''}}`,
+         rich:{ mine:{color:'#B93A2E', fontWeight:600, fontSize:10.5}, nm:{color:'#6B7A8C', fontSize:10.5} }}},
     ]
   }, true);
-  document.getElementById('rankHint').textContent = `按${METRICS[S.mi]}${S.mode==='cum'?'年累':'当月'}降序 · TOP${S.top}`;
+  document.getElementById('rankHint').innerHTML =
+    `按${METRICS[S.mi]}${modeTxt()}降序 · TOP${S.top} <span style="color:#B93A2E">红柱＝中信保诚</span>`;
 }
 
 /* ---------- 结构 ---------- */
 let chartStruct;
 function renderStruct(){
   chartStruct = chartStruct || echarts.init(document.getElementById('cStruct'));
+  const ci = idxN();
   let dataArr = [], title = '', hint = '';
   if (S.ch === '全渠道'){
     title = '渠道结构';
-    const total = CHANNELS.filter(c=>c!=='全渠道').reduce((a,c)=>a + (D.mkt[c].c[CUR][S.mi]||0), 0);
-    dataArr = CHANNELS.filter(c=>c!=='全渠道').map(c=>({name:c.replace('渠道',''), value:+((D.mkt[c].c[CUR][S.mi]||0)/10000).toFixed(2),
-      pct: total? ((D.mkt[c].c[CUR][S.mi]||0)/total*100).toFixed(1):0}));
+    const total = CHANNELS.filter(c=>c!=='全渠道').reduce((a,c)=>a + (D.mkt[c].c[ci][S.mi]||0), 0);
+    dataArr = CHANNELS.filter(c=>c!=='全渠道').map(c=>({name:c.replace('渠道',''), value:+((D.mkt[c].c[ci][S.mi]||0)/10000).toFixed(2),
+      pct: total? ((D.mkt[c].c[ci][S.mi]||0)/total*100).toFixed(1):0}));
     hint = '全省三渠道占比';
   } else {
     title = '保费结构';
     const s = baseSeries();
-    const p = s.c[CUR][S.mi]||0;
-    const items = [{name:'新单期交', v: s.c[CUR][3]}, {name:'新单趸交', v: s.c[CUR][4]}, {name:'续期保费', v: s.c[CUR][5]}];
+    const items = [{name:'新单期交', v: s.c[ci][3]}, {name:'新单趸交', v: s.c[ci][4]}, {name:'续期保费', v: s.c[ci][5]}];
     const sum = items.reduce((a,b)=>a+b.v,0)||1;
     dataArr = items.map(x=>({name:x.name, value:+(x.v/10000).toFixed(2), pct:(x.v/sum*100).toFixed(1)}));
-    hint = `${S.region} · ${S.ch} 保费构成`;
+    hint = `${S.region} · ${S.ch} 保费构成${S.mode==='sel'?'（截至'+(S.mon||M)+'月）':''}`;
   }
   document.getElementById('structTitle').innerHTML = `${title} <span class="hint">${hint}</span>`;
   chartStruct.setOption({
@@ -679,11 +720,12 @@ function renderStruct(){
 let chartCity;
 function renderCity(){
   const nar = isNarrow();
+  const ci = idxN(), py = idxPY();
   chartCity = chartCity || echarts.init(document.getElementById('cCity'));
   document.getElementById('cityTitle').innerHTML = (S.region==='全省' ? '地市贡献 TOP <span class="hint">点击下钻</span>' : `${S.region} 公司 TOP10 <span class="hint">点击切换公司</span>`);
   if (S.region !== '全省'){
     // 该市下公司 TOP（复用排名前 10）
-    const rows = rankList(CUR).slice(0,10);
+    const rows = rankList(ci).slice(0,10);
     chartCity.setOption({
       tooltip:{trigger:'axis', axisPointer:{type:'shadow'}, backgroundColor:'rgba(11,31,51,.92)', borderWidth:0,
         textStyle:{color:'#EAF3F9',fontSize:12}},
@@ -705,8 +747,8 @@ function renderCity(){
   const rows = [];
   CITIES.forEach(c=>{
     const s = citySeries(c);
-    const v = S.mode==='cum' ? (s.c[CUR][S.mi]||0) : monAt(s, CUR);
-    rows.push({name:c, v, yoy: growth(v, S.mode==='cum'?(s.c[I2510][S.mi]||0):monAt(s,I2510))});
+    const v = isMon() ? monAt(s, ci) : (s.c[ci][S.mi]||0);
+    rows.push({name:c, v, yoy: growth(v, isMon()?monAt(s,py):(s.c[py][S.mi]||0))});
   });
   rows.sort((a,b)=>b.v-a.v);
   const top = rows.slice(0,11);
@@ -734,7 +776,7 @@ function renderCity(){
 /* ---------- 气泡 ---------- */
 let chartScatter;
 function renderScatter(){
-  const rows = rankList(CUR).filter(r=>isFinite(r.yoy) && r.v>0);
+  const rows = rankList(idxN()).filter(r=>isFinite(r.yoy) && r.v>0);
   const showNames = new Set(rows.slice(0,6).map(r=>r.name)); showNames.add('中信保诚');
   const pts = rows.map(r=>{
     const size = Math.max(6, Math.min(30, Math.sqrt(r.v/10000)*7));
@@ -799,7 +841,7 @@ function renderCompany(){
     return;
   }
 
-  const mm = Array.from({length:M},(_,i)=>Y0+i);
+  const mm = Array.from({length: (S.mode==='sel'?(S.mon||M):M)},(_,i)=>Y0+i);
   const own = mm.map(i=> +(cs.c[i][S.mi]/10000).toFixed(2));
   const own25 = mm.map(i=> +((cs.c[i-12]||[0,0,0,0,0,0])[S.mi]/10000).toFixed(2));
   const own24 = mm.map(i=> +((cs.c[i-24]||[0,0,0,0,0,0])[S.mi]/10000).toFixed(2));
@@ -823,7 +865,7 @@ function renderCompany(){
     return better + 1;
   };
   const ranks = mm.map(rankAt);
-  const rankPrev = rankAt(I2510);
+  const rankPrev = rankAt(idxPY());
 
   chartComp = chartComp || echarts.init(document.getElementById('cCompany'));
   chartComp.setOption({
@@ -855,24 +897,27 @@ function renderCompany(){
     ]
   }, true);
 
-  const now = cs.c[CUR][S.mi]||0, was = cs.c[I2510][S.mi]||0;
-  const regTotal = (baseSeries().c[CUR] || [0,0,0,0,0,0])[S.mi] || 0;
+  const ci = idxN(), py = idxPY();
+  const now = cs.c[ci][S.mi]||0, was = cs.c[py][S.mi]||0;
+  const regTotal = (baseSeries().c[ci] || [0,0,0,0,0,0])[S.mi] || 0;
   const share = regTotal ? now / regTotal : NaN;
   const rankNow = ranks[ranks.length-1];
   const regLabel = reg === '全省' ? '全省' : reg;
+  const monTxt = S.mode==='sel' ? `截至${S.mon||M}月` : `${M}月`;
   document.getElementById('companyCap').innerHTML =
-    `<b style="color:#12395C">${c}</b> ｜ ${Y}年${M}月 ${METRICS[S.mi]} 年累 ${fmtYi(now)} 亿元，同比 <span class="${cls(growth(now,was))}">${signed(growth(now,was))}</span>，
+    `<b style="color:#12395C">${c}</b> ｜ ${Y}年${monTxt} ${METRICS[S.mi]} 年累 ${fmtYi(now)} 亿元，同比 <span class="${cls(growth(now,was))}">${signed(growth(now,was))}</span>，
      占${regLabel}市场 ${pct(share,2)}，${regLabel}排名第 <b>${rankNow||'—'}</b> 位（${Y-1}年同期第 ${rankPrev||'—'} 位）。`;
 }
 
 /* ---------- 洞察 ---------- */
 function renderInsight(){
   const s = baseSeries();
-  const cur = marketTotal(CUR), prevY = S.mode==='cum' ? (s.c[I2510][S.mi]||0) : monAt(s,I2510);
+  const ci = idxN(), py = idxPY(), pm = idxPM();
+  const cur = marketTotal(ci), prevY = isMon() ? monAt(s,py) : (s.c[py][S.mi]||0);
   const yoy = growth(cur, prevY);
-  const mom = S.mode==='cum' ? growth(cur, s.c[CUR-1][S.mi]||0) : growth(monAt(s,CUR), monAt(s,CUR-1));
-  const monMoM = growth(monAt(s,CUR), monAt(s,CUR-1));
-  const rows = rankList(CUR);
+  const mom = isMon() ? growth(monAt(s,ci), monAt(s,pm)) : (pm >= 0 ? growth(cur, s.c[pm][S.mi]||0) : NaN);
+  const monMoM = growth(monAt(s,ci), monAt(s,pm));
+  const rows = rankList(ci);
   const total = rows.reduce((a,b)=>a+b.v,0)||1;
   const top3 = rows.slice(0,3);
   const grow = rows.filter(r=>isFinite(r.yoy));
@@ -881,16 +926,17 @@ function renderInsight(){
   const slow = [...down].sort((a,b)=>a.yoy-b.yoy).slice(0,3);
   const mine = rows.find(r=>r.name==='中信保诚');
   const scope = S.region==='全省' ? '广东全省' : S.region;
-  const modeName = S.mode==='cum' ? '年累' : '当月';
+  const modeName = modeTxt();
 
   const li = [];
-  if (S.mode==='cum'){
-    li.push(`<b>${scope} · ${S.ch} · ${METRICS[S.mi]}</b>（年累）为 <b>${fmtYi(cur)} 亿元</b>，同比 <span class="${yoy>=0?'up':'down'}">${signed(yoy)}</span>，较上月累计 <span class="${mom>=0?'up':'down'}">${signed(mom)}</span>；当月 ${fmtYi(monAt(s,CUR))} 亿元，单月环比 <span class="${monMoM>=0?'up':'down'}">${signed(monMoM)}</span>。`);
+  if (!isMon()){
+    const tag = S.mode==='sel' ? `截至${S.mon||M}月累计` : '年累';
+    li.push(`<b>${scope} · ${S.ch} · ${METRICS[S.mi]}</b>（${tag}）为 <b>${fmtYi(cur)} 亿元</b>，同比 <span class="${yoy>=0?'up':'down'}">${signed(yoy)}</span>${isFinite(mom)?`，较上月累计 <span class="${mom>=0?'up':'down'}">${signed(mom)}</span>`:''}；当月 ${fmtYi(monAt(s,ci))} 亿元，单月环比 <span class="${monMoM>=0?'up':'down'}">${signed(monMoM)}</span>。`);
   } else {
-    li.push(`<b>${scope} · ${S.ch} · ${METRICS[S.mi]}</b>（当月）为 <b>${fmtYi(cur)} 亿元</b>，同比 <span class="${yoy>=0?'up':'down'}">${signed(yoy)}</span>，环比 <span class="${mom>=0?'up':'down'}">${signed(mom)}</span>；年累 ${fmtYi(s.c[CUR][S.mi])} 亿元。`);
+    li.push(`<b>${scope} · ${S.ch} · ${METRICS[S.mi]}</b>（当月）为 <b>${fmtYi(cur)} 亿元</b>，同比 <span class="${yoy>=0?'up':'down'}">${signed(yoy)}</span>，环比 <span class="${mom>=0?'up':'down'}">${signed(mom)}</span>；年累 ${fmtYi(s.c[ci][S.mi])} 亿元。`);
   }
   if (S.region==='全省'){
-    const cityVal = c=> S.mode==='cum' ? (citySeries(c).c[CUR][S.mi]||0) : monAt(citySeries(c), CUR);
+    const cityVal = c=> isMon() ? monAt(citySeries(c), ci) : (citySeries(c).c[ci][S.mi]||0);
     li.push(`全省 20 个地市中，<b>${[...CITIES].sort((a,b)=>cityVal(b)-cityVal(a))[0]}</b> 规模居首；东莞 ${fmtYi(cityVal('东莞'))} 亿元，占全省 ${pct(cityVal('东莞')/(cur||1),2)}。`);
   }
   li.push(`集中度：TOP3（${top3.map(r=>r.name).join('、')}）合计占 <b>${pct(top3.reduce((a,b)=>a+b.v,0)/total)}</b>，TOP10 占 ${pct(rows.slice(0,10).reduce((a,b)=>a+b.v,0)/total)}；有保费机构 ${rows.length} 家。`);
@@ -898,7 +944,7 @@ function renderInsight(){
   if (mine){
     const gap = (isFinite(mine.yoy) && isFinite(yoy)) ? mine.yoy - yoy : null;
     if (!(mine.v > 0)){
-      li.push(`我司：中信保诚在「${scope}${S.ch}」口径下${S.mode==='mon'?'当月':'累计'}暂无保费入账，上年同期第 ${mine.rank} 位附近。`);
+      li.push(`我司：中信保诚在「${scope}${S.ch}」口径下${isMon()?'当月':'累计'}暂无保费入账，上年同期第 ${mine.rank} 位附近。`);
     } else {
       const vTxt = (mine.v > 0 && mine.v < 50) ? '<0.01' : fmtYi(mine.v);
       li.push(`我司：中信保诚 ${vTxt} 亿元、份额 <b>${pct(mine.share,2)}</b>、排名第 <b>${mine.rank}</b> 位，同比 ${signed(mine.yoy)}${gap===null?'':`，${gap>=0?'领先':'落后'}市场 ${(Math.abs(gap)*100).toFixed(1)} 个百分点`}。`);
@@ -907,9 +953,9 @@ function renderInsight(){
     li.push(`我司：中信保诚在「${scope}${S.ch}」口径下暂无保费记录。`);
   }
   if (S.ch==='全渠道'){
-    const yx = (D.mkt['营销渠道'].c[CUR][S.mi]||0), yb=(D.mkt['银保渠道'].c[CUR][S.mi]||0);
-    const q = (D.mkt['其他渠道'].c[CUR][S.mi]||0), t = yx+yb+q||1;
-    li.push(`渠道格局：银保 ${pct(yb/t)}、营销 ${pct(yx/t)}、其他 ${pct(q/t)}；银保同比 ${signed(growth(yb, D.mkt['银保渠道'].c[I2510][S.mi]||0))}，营销同比 ${signed(growth(yx, D.mkt['营销渠道'].c[I2510][S.mi]||0))}。`);
+    const yx = (D.mkt['营销渠道'].c[ci][S.mi]||0), yb=(D.mkt['银保渠道'].c[ci][S.mi]||0);
+    const q = (D.mkt['其他渠道'].c[ci][S.mi]||0), t = yx+yb+q||1;
+    li.push(`渠道格局：银保 ${pct(yb/t)}、营销 ${pct(yx/t)}、其他 ${pct(q/t)}；银保同比 ${signed(growth(yb, D.mkt['银保渠道'].c[py][S.mi]||0))}，营销同比 ${signed(growth(yx, D.mkt['营销渠道'].c[py][S.mi]||0))}。`);
   }
   document.getElementById('insList').innerHTML = li.map(x=>`<li>${x}</li>`).join('');
 }
@@ -945,28 +991,43 @@ function rampColor(t){
   const k = Math.max(0, Math.min(1, t));
   return `rgb(${c1.map((v,i)=> Math.round(v+(c2[i]-v)*k)).join(',')})`;
 }
-function branchMarket(city){ const s = citySeries(city); if(!s) return 0; return S.mode==='cum' ? (s.c[CUR][S.mi]||0) : monAt(s, CUR); }
+function branchMarket(city){ const s = citySeries(city); if(!s) return 0; const ci = idxN(); return isMon() ? monAt(s, ci) : (s.c[ci][S.mi]||0); }
 function branchValue(city){
   if (S.branch === '全市场') return branchMarket(city);
+  const ci = idxN();
+  const cs = cityCompSeries(S.branch, city);
+  if (cs) return isMon() ? monAt(cs, ci) : (cs.c[ci][S.mi]||0);
   const cell = (D.cell[S.ch][city]||{})[S.branch];
   if (!cell) return 0;
   let v = cell.a[S.mi] || 0;
-  if (S.mode === 'mon') v = v - (cell.p[S.mi]||0);
+  if (isMon()) v = v - (cell.p[S.mi]||0);
   return v;
 }
 function cityRankOf(city, comp){
-  const cm = D.cell[S.ch][city] || {};
-  const v = (cm[comp] && cm[comp].a[S.mi]) || 0;
+  const ci = idxN();
+  const v = (compValueAt(comp, ci) || 0);
   let better = 0, total = 0;
-  Object.keys(cm).forEach(k=>{
-    const x = (cm[k].a[S.mi]) || 0;
-    if (x > 0) total++;
-    if (x > v) better++;
-  });
+  const cm = (D.cc && D.cc[S.ch] && D.cc[S.ch][city]);
+  if (cm){
+    Object.keys(cm).forEach(k=>{
+      const cs = cityCompSeries(k, city); if (!cs) return;
+      const x = isMon() ? monAt(cs, ci) : (cs.c[ci][S.mi]||0);
+      if (x > 0) total++;
+      if (x > v) better++;
+    });
+  } else {
+    const cellMap = D.cell[S.ch][city] || {};
+    Object.keys(cellMap).forEach(k=>{
+      const x = (cellMap[k].a[S.mi]) || 0;
+      if (x > 0) total++;
+      if (x > v) better++;
+    });
+  }
   return {rank: better+1, total};
 }
 
 function renderBranch(){
+  const ciNow = idxN(), pyNow = idxPY();
   const vals = CITIES.map(c=>({ city:c, name:geoNameOf(c), mv: branchMarket(c), v: branchValue(c) }));
   const mx = Math.max(...vals.map(x=> x.v), 1);
   const isComp = S.branch !== '全市场';
@@ -993,7 +1054,7 @@ function renderBranch(){
       formatter: p=>{
         if (!p.data) return `<b>${p.name}</b><br/><span style="color:#9FB2C6">深圳为计划单列市，本看板月报口径不含</span>`;
         const d = p.data, val = d.value.toFixed(2), mv = d.mv.toFixed(2);
-        if (!isComp) return `<b>${d.city}</b><br/>${METRICS[S.mi]}（${S.mode==='cum'?'年累':'当月'}）：${val} 亿<br/>占全省 ${(d.mv/ (vals.reduce((a,b)=>a+b.mv,0)||1)*100).toFixed(2)}%`;
+        if (!isComp) return `<b>${d.city}</b><br/>${METRICS[S.mi]}（${modeTxt()}）：${val} 亿<br/>占全省 ${(d.mv/ (vals.reduce((a,b)=>a+b.mv,0)||1)*100).toFixed(2)}%`;
         const share = d.mv>0 ? (d.value/d.mv*100).toFixed(2) : '—';
         const rk = cityRankOf(d.city, S.branch);
         return `<b>${d.city}</b>${d.value>0?'　·　有业务':'　·　暂无保费'}<br/>`
@@ -1035,21 +1096,23 @@ function renderBranch(){
 
   // 中支明细
   const rows = vals.slice().sort((a,b)=> b.mv - a.mv);
+  const yoyCol = `同比(${S.mode==='sel'?'截至'+(S.mon||M)+'月累计':'年累'})`;
   const cols = isComp
-    ? ['中支','市场(亿)','该司(亿)','份额','排名','同比(年累)']
-    : ['中支','保费(亿)','占全省','同比(年累)'];
+    ? ['中支','市场(亿)','该司(亿)','份额','排名',yoyCol]
+    : ['中支','保费(亿)','占全省',yoyCol];
   const th = cols.map((c,i)=>`<th style="text-align:${i===0?'left':'right'}">${c}</th>`).join('');
   const tb = rows.map(r=>{
     if (!isComp){
       const s = citySeries(r.city);
-      const yoy = growth(r.mv, S.mode==='cum' ? (s.c[I2510][S.mi]||0) : monAt(s,I2510));
+      const yoy = growth(isMon()?monAt(s,ciNow):(s.c[ciNow][S.mi]||0), isMon()?monAt(s,pyNow):(s.c[pyNow][S.mi]||0));
       return `<tr data-city="${r.city}"><td><span class="nm">${r.city}</span></td>`
         + `<td>${(r.mv/10000).toFixed(2)}</td><td>${(r.mv/(sum||1)*100).toFixed(2)}%</td>`
         + `<td class="${cls(yoy)}">${isFinite(yoy)?signed(yoy):'—'}</td></tr>`;
     } else {
-      const cell = (D.cell[S.ch][r.city]||{})[S.branch];
-      const prev = cell ? (cell.y[S.mi]||0) : 0;
-      const yoy = growth((cell?cell.a[S.mi]:0)||0, prev);
+      const cs = cityCompSeries(S.branch, r.city);
+      const nowV = isMon() ? monAt(cs, ciNow) : ((cs.c[ciNow]||[0,0,0,0,0,0])[S.mi]||0);
+      const prev = isMon() ? monAt(cs, pyNow) : ((cs.c[pyNow]||[0,0,0,0,0,0])[S.mi]||0);
+      const yoy = growth(nowV, prev);
       const rk = cityRankOf(r.city, S.branch);
       return `<tr data-city="${r.city}" class="${r.v>0?'busy':''}"><td><span class="nm">${r.v>0?'● ':''}${r.city}</span></td>`
         + `<td>${(r.mv/10000).toFixed(2)}</td><td>${r.v>0 && r.v/10000<0.01 ? '<0.01' : (r.v/10000).toFixed(2)}</td>`
@@ -1094,12 +1157,10 @@ function renderCompare(){
   };
 
   const cs = S.cmpSet.map(c=> ({ name:c, s: compSeries(c) })).filter(x=> x.s);
+  const ci = idxN(), py = idxPY();
   const metrics = [0,3,5];      // 原保费 / 新单期交 / 续期 —— 主要三项，量级可比
   const metricNames = metrics.map(i=> METRICS[i]);
-  const mval = (sv, i)=> {
-    if (S.mode === 'cum') return (sv.c[CUR][i]||0);
-    return (sv.c[CUR][i]||0) - (sv.c[CUR-1][i]||0);
-  };
+  const mval = (sv, i)=> isMon() ? ((sv.c[ci][i]||0) - (sv.c[ci-1][i]||0)) : (sv.c[ci][i]||0);
 
   chartCmpBar = chartCmpBar || echarts.init(document.getElementById('cCmpBar'));
   chartCmpBar.setOption({
@@ -1107,7 +1168,7 @@ function renderCompare(){
     tooltip:{ trigger:'axis', axisPointer:{type:'shadow'}, backgroundColor:'rgba(11,31,51,.94)', borderWidth:0,
       textStyle:{color:'#EAF3F9',fontSize:12}, formatter: p=>{
         const nm = p[0].name;
-        let out = `<b>${nm}</b>（${S.mode==='cum'?'年累':'当月'}）<br/>`;
+        let out = `<b>${nm}</b>（${modeTxt()}）<br/>`;
         p.forEach(x=> out += `${x.marker}${x.seriesName}：${x.value==null?'—':x.value.toFixed(2)} 亿<br/>`);
         return out;
       }},
@@ -1128,9 +1189,9 @@ function renderCompare(){
 
   // 结构雷达（比率型，跨公司可比）
   const ratios = cs.map(x=>{
-    const p0 = x.s.c[CUR][0]||0, p1 = x.s.c[CUR][1]||0, p3 = x.s.c[CUR][3]||0, p4 = x.s.c[CUR][4]||0, p5 = x.s.c[CUR][5]||0;
+    const p0 = x.s.c[ci][0]||0, p1 = x.s.c[ci][1]||0, p3 = x.s.c[ci][3]||0, p4 = x.s.c[ci][4]||0, p5 = x.s.c[ci][5]||0;
     const den = p0 || 1;
-    const totalMkt = D.mkt[S.ch].c[CUR][0] || 1;
+    const totalMkt = D.mkt[S.ch].c[ci][0] || 1;
     return { name:x.name,
       r:[ p1/den*100, p3/den*100, p4/den*100, p5/den*100, p0/totalMkt*100 ] };
   });
@@ -1155,20 +1216,15 @@ function renderCompare(){
   }, true);
 
   // 对比表（年累口径）
-  const cols = ['公司','原保费','折标','新单规模','新单期交','趸交','续期','同比','份额','排名'];
+  const cols = ['公司','原保费','折标','新单规模','新单期交','趸交','续期','同比','份额','全省排名'];
   const th = cols.map((c,i)=>`<th style="text-align:${i===0?'left':'right'}">${c}${i>0&&i<7?' <span class="mini">亿</span>':''}</th>`).join('');
-  const total = D.mkt[S.ch].c[CUR][S.mi] || 1;
+  const total = D.mkt[S.ch].c[ci][S.mi] || 1;
   const allRanks = {};
-  if (S.region === '全省'){
-    COMPANIES.forEach(c=>{ const s = compSeries(c); if(!s) return; const v = s.c[CUR][S.mi]||0; if (v>0) allRanks[c]=v; });
-  } else {
-    const cm = D.cell[S.ch][S.region] || {};
-    Object.keys(cm).forEach(c=>{ const v = (cm[c].a[S.mi])||0; if (v>0) allRanks[c]=v; });
-  }
+  COMPANIES.forEach(c=>{ const s = compSeries(c); if(!s) return; const v = s.c[ci][S.mi]||0; if (v>0) allRanks[c]=v; });
   const ranked = Object.keys(allRanks).sort((a,b)=> allRanks[b]-allRanks[a]);
   const tb = cs.map(x=>{
-    const six = x.s.c[CUR] || [0,0,0,0,0,0];
-    const prev = (x.s.c[I2510]||[])[S.mi] || 0;
+    const six = x.s.c[ci] || [0,0,0,0,0,0];
+    const prev = (x.s.c[py]||[])[S.mi] || 0;
     const yoy = growth(six[S.mi], prev);
     const rk = ranked.indexOf(x.name)+1;
     return `<tr data-name="${x.name}" class="${x.name===S.comp?'sel':''}"><td><span class="nm">${x.name}</span></td>`
@@ -1184,13 +1240,19 @@ function renderCompare(){
 let sortKey = 'v', sortAsc = false;
 function renderTable(){
   const kw = (document.getElementById('q').value||'').trim();
-  const totC = (baseSeries().c[CUR][S.mi] || 1);
+  const ci = idxN(), py = idxPY();
+  const totC = (baseSeries().c[ci][S.mi] || 1);
   let all;
   if (S.region === '全省'){
     all = COMPANIES.map(c=>{
       const s = compSeries(c); if (!s) return null;
-      return {name:c, six: s.c[CUR] || [0,0,0,0,0,0], prev: (s.c[I2510]||[])[S.mi] || 0};
+      return {name:c, six: s.c[ci] || [0,0,0,0,0,0], prev: (s.c[py]||[])[S.mi] || 0};
     }).filter(Boolean);
+  } else if (D.cc && D.cc[S.ch] && D.cc[S.ch][S.region]){
+    all = Object.keys(D.cc[S.ch][S.region]).map(c=>{
+      const cs2 = cityCompSeries(c, S.region);
+      return {name:c, six: (cs2 && cs2.c[ci]) || [0,0,0,0,0,0], prev: (cs2 && (cs2.c[py]||[])[S.mi]) || 0};
+    });
   } else {
     const cm = D.cell[S.ch][S.region] || {};
     all = Object.keys(cm).map(c=> ({name:c, six: cm[c].a, prev: (cm[c].y||[])[S.mi] || 0}));
@@ -1273,9 +1335,13 @@ function bindUI(){
   selMetric.innerHTML = METRICS.map((m,i)=>`<option value="${i}" ${i===3?'selected':''}>${m}</option>`).join('');
   selMetric.onchange = ()=>{ S.mi = +selMetric.value; update(); };
   // 口径
+  const selMon = document.getElementById('selMon');
+  selMon.innerHTML = Array.from({length:M},(_,i)=>`<option value="${i+1}" ${(i+1)===(S.mon||M)?'selected':''}>截至 ${i+1} 月</option>`).join('');
+  selMon.onchange = ()=>{ S.mon = +selMon.value; update(); };
+  const syncMon = ()=>{ selMon.style.display = S.mode === 'sel' ? '' : 'none'; };
   document.querySelectorAll('#segMode button').forEach(b=> b.onclick = ()=>{
     document.querySelectorAll('#segMode button').forEach(x=>x.classList.remove('on'));
-    b.classList.add('on'); S.mode = b.dataset.mode; update();
+    b.classList.add('on'); S.mode = b.dataset.mode; syncMon(); update();
   });
   // 公司选择
   const selComp = document.getElementById('selComp');
