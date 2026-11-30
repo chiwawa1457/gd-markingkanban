@@ -1005,13 +1005,14 @@ function branchValue(city){
 }
 function cityRankOf(city, comp){
   const ci = idxN();
-  const v = (compValueAt(comp, ci) || 0);
+  const cs = cityCompSeries(comp, city);
+  const v = cs ? (isMon() ? monAt(cs, ci) : ((cs.c[ci]||[0,0,0,0,0,0])[S.mi]||0)) : 0;
   let better = 0, total = 0;
   const cm = (D.cc && D.cc[S.ch] && D.cc[S.ch][city]);
   if (cm){
     Object.keys(cm).forEach(k=>{
-      const cs = cityCompSeries(k, city); if (!cs) return;
-      const x = isMon() ? monAt(cs, ci) : (cs.c[ci][S.mi]||0);
+      const csk = cityCompSeries(k, city); if (!csk) return;
+      const x = isMon() ? monAt(csk, ci) : ((csk.c[ci]||[0,0,0,0,0,0])[S.mi]||0);
       if (x > 0) total++;
       if (x > v) better++;
     });
@@ -1094,8 +1095,15 @@ function renderBranch(){
       + `<span>深橙＝主力中支 · 浅橙＝有少量业务 · 灰＝暂无</span>`;
   }
 
-  // 中支明细
-  const rows = vals.slice().sort((a,b)=> b.mv - a.mv);
+  // 中支明细：全市场按市场规模降序；选公司时有业务中支在前（按该司保费降序），无业务在后
+  const rows = vals.slice().sort((a,b)=>{
+    if (isComp){
+      const av = a.v > 0 ? 1 : 0, bv = b.v > 0 ? 1 : 0;
+      if (av !== bv) return bv - av;
+      if (av === 1) return b.v - a.v;
+    }
+    return b.mv - a.mv;
+  });
   const yoyCol = `同比(${S.mode==='sel'?'截至'+(S.mon||M)+'月累计':'年累'})`;
   const cols = isComp
     ? ['中支','市场(亿)','该司(亿)','份额','排名',yoyCol]
@@ -1104,14 +1112,14 @@ function renderBranch(){
   const tb = rows.map(r=>{
     if (!isComp){
       const s = citySeries(r.city);
-      const yoy = growth(isMon()?monAt(s,ciNow):(s.c[ciNow][S.mi]||0), isMon()?monAt(s,pyNow):(s.c[pyNow][S.mi]||0));
+      const yoy = s ? growth(isMon()?monAt(s,ciNow):(s.c[ciNow][S.mi]||0), isMon()?monAt(s,pyNow):(s.c[pyNow][S.mi]||0)) : NaN;
       return `<tr data-city="${r.city}"><td><span class="nm">${r.city}</span></td>`
         + `<td>${(r.mv/10000).toFixed(2)}</td><td>${(r.mv/(sum||1)*100).toFixed(2)}%</td>`
         + `<td class="${cls(yoy)}">${isFinite(yoy)?signed(yoy):'—'}</td></tr>`;
     } else {
       const cs = cityCompSeries(S.branch, r.city);
-      const nowV = isMon() ? monAt(cs, ciNow) : ((cs.c[ciNow]||[0,0,0,0,0,0])[S.mi]||0);
-      const prev = isMon() ? monAt(cs, pyNow) : ((cs.c[pyNow]||[0,0,0,0,0,0])[S.mi]||0);
+      const nowV = cs ? (isMon() ? monAt(cs, ciNow) : ((cs.c[ciNow]||[0,0,0,0,0,0])[S.mi]||0)) : 0;
+      const prev = cs ? (isMon() ? monAt(cs, pyNow) : ((cs.c[pyNow]||[0,0,0,0,0,0])[S.mi]||0)) : 0;
       const yoy = growth(nowV, prev);
       const rk = cityRankOf(r.city, S.branch);
       return `<tr data-city="${r.city}" class="${r.v>0?'busy':''}"><td><span class="nm">${r.v>0?'● ':''}${r.city}</span></td>`
