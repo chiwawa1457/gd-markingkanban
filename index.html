@@ -145,6 +145,7 @@
   thead th.hlcol{background:#DDEBF7;}
   #hrTbl td, #hrTbl th{padding-left:7px; padding-right:7px;}
   #hrTbl .dl{display:block; font-size:10.5px; color:var(--muted); font-weight:400; line-height:1.35;}
+  #hrTbl .pct{font-size:10px; color:var(--muted); font-weight:400; margin-left:3px; white-space:nowrap; letter-spacing:0;}
   #hrTbl thead th:first-child{left:0; z-index:3; background:#F3F7FB;}
   #hrTbl tbody td:first-child{position:sticky; left:0; z-index:1; background:#fff; box-shadow:1px 0 0 #EFF3F8;}
   #hrTbl tbody tr.sel td:first-child{background:#EAF3FB;}
@@ -1471,7 +1472,11 @@ function renderHR(){
     `<thead><tr><th>${rowUnit}（${liveRows.length}）</th>${hd}<th>环比<small>（${HRCH[ch]}）</small></th><th>同比<small>（${HRCH[ch]}）</small></th><th>${shareLab}</th></tr></thead><tbody>`
     + rows.map(r=>`<tr data-n="${r.n}" class="${r.n===S.hrsub?'sel':''}">`
         + `<td><span class="nm" style="font-weight:${r.tot?700:500}">${r.n}</span></td>`
-        + HRCH.map((n,k)=>`<td class="${k===ch?'hlcol':''}">${fmtInt(r.v[k])}</td>`).join('')
+        + HRCH.map((n,k)=>{
+            const t0 = r.v[0];
+            const pct = k > 0 ? `<small class="pct">（${t0 ? (r.v[k] / t0 * 100).toFixed(2) + '%' : '—'}）</small>` : '';
+            return `<td class="${k===ch?'hlcol':''}">${fmtInt(r.v[k])}${pct}</td>`;
+          }).join('')
         + `<td>${deltaCell(r.qoqAbs, r.qoq)}</td>`
         + `<td>${deltaCell(r.yoyAbs, r.yoy)}</td>`
         + `<td>${(r.share*100).toFixed(r.share >= 0.1 ? 1 : 2)}%</td></tr>`).join('')
