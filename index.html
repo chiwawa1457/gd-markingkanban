@@ -429,14 +429,15 @@
       </div>
       <div class="hrsep"><span>人均产能 · 公司 vs 市场</span></div>
       <div class="hrtools">
+        <label>季度 <select id="selCapQ" style="width:118px"></select></label>
         <label>范围 <select id="selCapCity" style="width:150px"></select></label>
         <label>口径 <select id="selCapM" style="width:106px">
           <option value="mg">新单规模</option><option value="qj">新单期交</option><option value="dj">趸交</option></select></label>
         <label>渠道 <select id="selCapCh" style="width:112px">
           <option value="0">全渠道</option><option value="1">营销渠道</option>
           <option value="2">银保渠道</option><option value="3">其他渠道</option></select></label>
-        <label>对比公司 <select id="selCapAdd" style="width:186px"></select></label>
-        <span class="mini" id="capMini">市场合计始终作为基线 · 人均＝年累 ÷ 期末人力 ÷ 9 · 2026年三季度报表口径</span>
+        <label>对比公司 <select id="selCapAdd" style="width:206px"></select></label>
+        <span class="mini" id="capMini">市场合计始终作为基线 · 人均＝当季年累 ÷ 季末人力 ÷ 当季已过月数</span>
       </div>
       <div class="chips" id="capChips"></div>
       <div class="capgrid">
@@ -509,7 +510,7 @@ const CITIES = D.meta.cities, COMPANIES = D.meta.companies;
 
 const isNarrow = ()=> Math.min(window.innerWidth||9999, document.documentElement.clientWidth||9999) < 760;
 const S = { ch:'银保渠道', region:'全省', mi:3, mode:'cum', mon:M, top:12, comp:'中信保诚',
-            branch:'全市场', cmpSet:['中信保诚','平安人寿','中国人寿','中邮保险'], hrsub:'', hrComp:'中信保诚', hrCity:'全省（20地市合计）', capM:'mg', capCity:'', capSet:['中信保诚'] };
+            branch:'全市场', cmpSet:['中信保诚','平安人寿','中国人寿','中邮保险'], hrsub:'', hrComp:'中信保诚', hrCity:'全省（20地市合计）', capM:'mg', capCity:'', capQ:'', capSet:['中信保诚'] };
 
 /* 口径：cum=年累累计（截至报告月）；mon=当月单月；sel=累计至指定月份（年初至该月） */
 const isMon = ()=> S.mode === 'mon';
@@ -1544,11 +1545,23 @@ function renderCap(H){
   const HRK = [0, 1, 2, 3];                       // 合计 / 个险 / 银保 / 其他
   const ORD = [3, 2, 1, 0];                       // 反向：全渠道画在最上面
   const COLOR = ['#1F5C8B', '#5B93C4', '#9CBCD6'];
-  const div = C.divisor || 9;
-  const qMon = (()=>{ const q = H.cur || '2026Q3'; const mm = String((+q.slice(5)) * 3).padStart(2, '0');
-    const idx = D.meta.months.indexOf(q.slice(0, 4) + '-' + mm); return idx >= 0 ? idx : D.meta.months.indexOf('2026-09'); })();
-  const i9 = qMon;                                 // 分子取到该季度最后一个月（与期末人力同期）
-  const qi = H.quarts.map(q=> q.k).indexOf(H.cur);
+  // 季度：本板块独立选择，默认与卡片上方时间区间一致
+  const qSel = document.getElementById('selCapQ');
+  const qKeys = H.quarts.map(q=> q.k);
+  if (!qSel.dataset.init){
+    qSel.innerHTML = H.quarts.map(q=>`<option value="${q.k}">${q.label}</option>`).join('');
+    qSel.dataset.init = '1';
+    qSel.value = qKeys.indexOf(H.cur) >= 0 ? H.cur : qKeys[qKeys.length - 1];
+  }
+  const curQ = qKeys.indexOf(qSel.value) >= 0 ? qSel.value
+    : (qKeys.indexOf(H.cur) >= 0 ? H.cur : qKeys[qKeys.length - 1]);
+  qSel.value = curQ;
+  S.capQ = curQ;
+  const qi = qKeys.indexOf(curQ);
+  const qn = +curQ.slice(5) || (qi % 4 + 1);        // 季度序号 1–4
+  const div = 3 * qn;                              // 当季已过月数：Q1=3 / Q2=6 / Q3=9 / Q4=12
+  const i9 = (()=>{ const idx = D.meta.months.indexOf(curQ.slice(0, 4) + '-' + String(qn * 3).padStart(2, '0'));
+    return idx >= 0 ? idx : D.meta.months.indexOf('2026-09'); })();   // 分子取该季度末月份年累
 
   // 范围（全省 / 单个地市）
   const citySel = document.getElementById('selCapCity');
@@ -1568,48 +1581,57 @@ function renderCap(H){
   if (selM.value !== curM) selM.value = curM;
   const LABEL = C.sets[curM].label, MIX = C.sets[curM].index;
 
-  // 取数：全省直接用构建好的表；地市现算（分子取月报地市×公司年累，人力取报表同地市同渠道）
-  let X, scopeName;
-  if (!S.capCity){
-    X = C.sets[curM];
-    scopeName = '市场合计';
-  } else {
-    const city = S.capCity, key = city + '|' + curM;
-    C._ci = C._ci || {};
-    if (!C._ci[key]){
-      const cobj = H.city.find(c=> c.n === city);
-      const base = [];
-      const yr = (D.meta.months[i9] || '').slice(0, 4);
-      for (let ch = 0; ch < 4; ch++){
-        const cityArr = D.city[CHN[ch]][city] || [];
-        const prem = (cityArr[i9] || [])[MIX] || 0;
-        const hr = (cobj && cobj.v[qi]) ? cobj.v[qi][HRK[ch]] : 0;
-        base.push([Math.round(hr), prem / 10000, (hr && prem) ? prem / hr / div : null]);
+  // 取数：一律按所选季度现算 —— 全省基线＝月报全省年累 × 报表全省季末人力；地市基线＝该地市合计
+  const yr = (D.meta.months[i9] || '').slice(0, 4);
+  const ckey = (S.capCity || '') + '|' + curM + '|' + curQ;
+  C._ci = C._ci || {};
+  if (!C._ci[ckey]){
+    const city = S.capCity;
+    const base = [];
+    for (let ch = 0; ch < 4; ch++){
+      let prem, hr;
+      if (city){
+        prem = (((D.city[CHN[ch]] || {})[city] || [])[i9] || [])[MIX] || 0;
+        const cobj = H.city.find(c=> c.n === city);
+        hr = (cobj && cobj.v[qi]) ? (cobj.v[qi][HRK[ch]] || 0) : 0;
+      } else {
+        prem = (((((D.mkt || {})[CHN[ch]] || {}).c || [])[i9] || [])[MIX]) || 0;   // 全省月报序列挂在 .c 上
+        hr = (H.mkt[qi] || [])[HRK[ch]] || 0;
       }
-      const cos = [];
-      (H.cxmap[city] || []).forEach(pair=>{
-        const nm = H.comp[pair[0]].n, arr = pair[1], row = [];
-        for (let ch = 0; ch < 4; ch++){
-          const cc = (D.cc[CHN[ch]][city] || {})[nm];
-          let prem = 0;
-          if (cc && cc.v && cc.v.length){
-            const idx = cc.v[i9] ? i9 : cc.v.length - 1;       // 部分公司明细截止更早，取本年最后一个有数月份
-            if ((D.meta.months[idx] || '').slice(0, 4) === yr) prem = (cc.v[idx] || [])[MIX] || 0;
-          }
-          const hr = (arr && arr[qi]) ? arr[qi][HRK[ch]] : 0;
-          row.push([Math.round(hr), prem / 10000, (hr && prem) ? prem / hr / div : null]);
-        }
-        cos.push({n:nm, v:row, rank:[null, null, null, null]});
-      });
-      for (let kk = 0; kk < 4; kk++){
-        cos.filter(c=> c.v[kk] && c.v[kk][2] != null).sort((a, b)=> b.v[kk][2] - a.v[kk][2])
-          .forEach((c, idx)=> c.rank[kk] = idx + 1);
-      }
-      C._ci[key] = {mkt:base, companies:cos};
+      base.push([Math.round(hr), prem / 10000, (hr && prem) ? prem / hr / div : null]);
     }
-    X = C._ci[key];
-    scopeName = city + '合计';
+    const cos = [];
+    const premOf = (ch, nm, isCity)=>{
+      const arr = isCity
+        ? (((((D.cc || {})[CHN[ch]] || {})[city] || {})[nm] || {}).v || [])
+        : (((D.comp || {})[CHN[ch]] || {})[nm] || []);    // 全省公司序列本身即月份数组；地市明细挂在 .v 上
+      if (!arr.length) return 0;
+      const idx = arr[i9] ? i9 : arr.length - 1;          // 部分公司明细截止更早，取本年最后一个有数月份
+      if ((D.meta.months[idx] || '').slice(0, 4) !== yr) return 0;
+      return (arr[idx] || [])[MIX] || 0;
+    };
+    const pushCo = (nm, hrArr)=>{
+      const row = [];
+      for (let ch = 0; ch < 4; ch++){
+        const prem = premOf(ch, nm, !!city);
+        const hr = (hrArr && hrArr[qi]) ? (hrArr[qi][HRK[ch]] || 0) : 0;
+        row.push([Math.round(hr), prem / 10000, (hr && prem) ? prem / hr / div : null]);
+      }
+      cos.push({n:nm, v:row, rank:[null, null, null, null]});
+    };
+    if (city){
+      (H.cxmap[city] || []).forEach(pair=> pushCo(H.comp[pair[0]].n, pair[1]));
+    } else {
+      H.comp.forEach(co=> pushCo(co.n, co.v));
+    }
+    for (let kk = 0; kk < 4; kk++){
+      cos.filter(c=> c.v[kk] && c.v[kk][2] != null).sort((a, b)=> b.v[kk][2] - a.v[kk][2])
+        .forEach((c, idx)=> c.rank[kk] = idx + 1);
+    }
+    C._ci[ckey] = {mkt:base, companies:cos};
   }
+  const X = C._ci[ckey];
+  const scopeName = S.capCity ? S.capCity + '合计' : '市场合计';
 
   const k = parseInt(document.getElementById('selCapCh').value, 10) || 0;
   const unitTip = '万/人·月';
@@ -1708,15 +1730,15 @@ function renderCap(H){
   document.getElementById('capTblH').textContent =
     `逐渠道对照（人均${LABEL}，${unitTip}）· 小字为与${scopeName}的差值与排名`;
 
-  const cy = (H.cur || '2026Q3').slice(0, 4), cn = +(H.cur || '2026Q3').slice(5);
+  const cy = curQ.slice(0, 4), cn = qn;
   const cq = ['一', '二', '三', '四'][cn - 1] + '季度';
   document.getElementById('capMini').textContent =
-    `市场合计始终作为基线 · 人均＝年累 ÷ 期末人力 ÷ ${C.divisor} · ${cy}年${cq}报表口径`;
+    `市场合计始终作为基线 · 人均＝${cy}年1-${cn * 3}月年累 ÷ ${cy}年${cq}末人力 ÷ ${div} · 万元/人·月`;
   document.getElementById('hrCap').textContent =
-    `数据来源：${H.file}；人均＝${cy}年1-${cn * 3}月年累${LABEL} ÷ ${cy}年${cq}末人力 ÷ ${C.divisor}（万元/人·月）。`
+    `数据来源：${H.file}；人均＝${cy}年1-${cn * 3}月年累${LABEL} ÷ ${cy}年${cq}末人力 ÷ ${div}（万元/人·月）。`
     + `三个口径：新单规模＝新单期交＋趸交；全渠道分子为四渠道合计，人力取报表同渠道期末人数。`
     + `范围选地市时，分子取月报该地市的年累值、人力取报表该地市同期人数，基线改为该地市合计。`
-    + `固定取 ${cy}年${cq}报表口径，不随上方季度选择变化。`;
+    + `本板块季度可单独选择（默认与卡片上方时间区间一致），切换后分子、季末人力与分母同步换到该季度。`;
 }
 
 /* ---------- 补充数据源（结构不同的第二份 Excel） ---------- */
@@ -1831,7 +1853,7 @@ function bindUI(){
   // 补充数据源切换
   const selExtra = document.getElementById('selExtra');
   if (selExtra) selExtra.onchange = ()=> renderExtra();
-  ['selHrQ','selHrDim','selHrSubj','selHrCh','selCapCity','selCapM','selCapCh'].forEach(id=>{
+  ['selHrQ','selHrDim','selHrSubj','selHrCh','selCapQ','selCapCity','selCapM','selCapCh'].forEach(id=>{
     const el = document.getElementById(id);
     if (el) el.onchange = ()=>{
       if (id === 'selHrSubj' || id === 'selHrDim') S.hrsub = '';
