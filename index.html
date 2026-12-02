@@ -113,14 +113,12 @@
   .chip:hover{border-color:var(--blue);}
   .chip.on{background:var(--navy); border-color:var(--navy); color:#fff; font-weight:600;}
   .chip.mine.on{background:var(--orange); border-color:var(--orange);}
-  .cmpgrid{display:flex; gap:12px;}
-  .cmpgrid>div{flex:1; min-width:0; height:300px;}
-  .cmpgrid>div:nth-child(2){flex:.80;}
-  .cmpgrid>div:nth-child(3){flex:1.26;}
+  .cmpgrid{display:grid; grid-template-columns:minmax(0,1fr) minmax(0,.80fr) minmax(0,1.26fr); gap:12px;}
+  .cmpgrid>div{min-width:0; height:300px;}
   tbody tr.busy{background:#F3F8FD;}
   @media (max-width:1180px){
     .branchgrid{grid-template-columns:minmax(0,1fr);} .mapbox{height:400px;}
-    .cmpgrid{flex-direction:column;} .cmpgrid>div{flex:none; min-width:0; height:250px;}
+    .cmpgrid{grid-template-columns:minmax(0,1fr);} .cmpgrid>div{height:250px;}
   }
 
   /* ---------- 市场人力（季度） ---------- */
@@ -145,13 +143,27 @@
   .hrsep::after{content:''; flex:1; height:1px; background:#E1E9F2;}
   thead th.hlcol, tbody td.hlcol{background:#EAF3FB;}
   thead th.hlcol{background:#DDEBF7;}
-  #hrTbl td, #hrTbl th{padding-left:7px; padding-right:7px;}
+  #hrTbl{table-layout:fixed; width:100%;}
+  #hrTbl th, #hrTbl td{width:12.5%;}
+  #hrTbl td, #hrTbl th{padding-left:4px; padding-right:4px;}
   #hrTbl .dl{display:block; font-size:10.5px; color:var(--muted); font-weight:400; line-height:1.35;}
-  #hrTbl .pct{font-size:10px; color:var(--muted); font-weight:400; margin-left:3px; white-space:nowrap; letter-spacing:0;}
+  #hrTbl .pct{display:block; font-size:9px; color:var(--muted); font-weight:400; margin:1px 0 0; white-space:nowrap; letter-spacing:0;}
   #hrTbl thead th:first-child{left:0; z-index:3; background:#F3F7FB;}
   #hrTbl tbody td:first-child{position:sticky; left:0; z-index:1; background:#fff; box-shadow:1px 0 0 #EFF3F8;}
   #hrTbl tbody tr.sel td:first-child{background:#EAF3FB;}
   #hrTbl tbody tr:hover td:first-child{background:#F7FAFD;}
+
+  .hrsplit{display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px; align-items:stretch; margin-top:2px;}
+  .hrsplit .tablewrap{max-height:330px;}
+  .hrin{padding:11px 15px 8px; max-height:344px;}
+  .hrin h2{font-size:14px; margin-bottom:6px;}
+  .hrin ul{flex:1; min-height:0;}
+  .hrin li{font-size:11.5px; line-height:1.5; padding:4px 0 4px 13px;}
+  .hrin li::before{top:11px;}
+  @media (max-width:1180px){
+    .hrsplit{grid-template-columns:minmax(0,1fr);}
+    .hrin{max-height:none;}
+  }
 
   /* ---------- insight ---------- */
   .ins{
@@ -429,7 +441,13 @@
           <option value="2">银保</option><option value="3">其他</option></select></label>
         <span class="mini" id="hrTip"></span>
       </div>
-      <div class="tablewrap" style="max-height:330px"><table id="hrTbl"></table></div>
+      <div class="hrsplit">
+        <div class="tablewrap" style="max-height:344px"><table id="hrTbl"></table></div>
+        <div class="ins hrin">
+          <h2>自动洞察 <span class="hint" id="hrInsHint"></span></h2>
+          <ul id="hrInsList"></ul>
+        </div>
+      </div>
       <div class="hrplots">
         <div><div class="mini" id="hrBarH"></div><div id="cHrBar" style="height:250px"></div></div>
         <div><div class="mini" id="hrTrendH"></div><div id="cHrTrend" style="height:250px"></div></div>
@@ -1658,6 +1676,99 @@ function renderHR(){
   document.getElementById('hrTrendH').textContent = `${subj.n} 人力走势（季度 · 合计 / 个险 / 银保 / 其他）`;
 
   renderCap(H);
+  renderHrInsight(H);
+}
+
+/* 市场人力 · 自动洞察（全省各公司 / 当前季度 / 当前渠道） */
+function renderHrInsight(H){
+  const el = document.getElementById('hrInsList');
+  if (!el) return;
+  const qSel = document.getElementById('selHrQ');
+  const qk = H.quarts.some(q=> q.k === (qSel && qSel.value)) ? qSel.value : H.cur;
+  const qi = H.quarts.findIndex(q=> q.k === qk);
+  if (qi < 0) return;
+  const ql = (H.quarts[qi] || {}).label || qk;
+  const chSel = document.getElementById('selHrCh');
+  const ch = parseInt(chSel && chSel.value, 10) || 0;
+  const CHN = ['全渠道', '营销渠道', '银保渠道', '其他渠道'];
+  const chLab = ch === 0 ? '全渠道' : HRCH[ch];
+  const hint = document.getElementById('hrInsHint');
+  if (hint) hint.textContent = `${ql}末 · ${chLab} · 全省各公司`;
+
+  const mk = H.mkt[qi] || [0, 0, 0, 0];
+  const mkP = qi > 0 ? (H.mkt[qi - 1] || null) : null;
+  const mkY = qi >= 4 ? (H.mkt[qi - 4] || null) : null;
+  const tot = mk[ch] || 0;
+  const s1 = mk[0] || 1;
+
+  const cos = H.comp.map(c=>{
+    const v = c.v[qi] || [0, 0, 0, 0];
+    const p = qi > 0 ? (c.v[qi - 1] || null) : null;
+    const y = qi >= 4 ? (c.v[qi - 4] || null) : null;
+    return {n: c.n, val: v[ch] || 0,
+      qd: p ? (v[ch] || 0) - (p[ch] || 0) : null,
+      qp: p ? growth(v[ch] || 0, p[ch] || 0) : null,
+      yd: y ? (v[ch] || 0) - (y[ch] || 0) : null,
+      yp: y ? growth(v[ch] || 0, y[ch] || 0) : null};
+  }).filter(c=> c.val > 0);
+
+  const li = [];
+  const qTxt = mkP ? `${fmtDelta(tot - (mkP[ch] || 0))}（${signed(growth(tot, mkP[ch] || 0))}）` : '—';
+  const yTxt = mkY ? `${fmtDelta(tot - (mkY[ch] || 0))}（${signed(growth(tot, mkY[ch] || 0))}）` : '—';
+  li.push(`<b>人力总盘</b>：${ql}末全省 ${fmtInt(mk[0])} 人${ch === 0 ? '' : `，${chLab} ${fmtInt(tot)} 人占 ${pct(tot / s1)}`}，环比 ${qTxt}、同比 ${yTxt}；全省结构 个险 ${pct(mk[1] / s1)}、银保 ${pct(mk[2] / s1)}、其他 ${pct(mk[3] / s1)}。`);
+
+  const top = cos.slice().sort((a, b)=> b.val - a.val);
+  const t3 = top.slice(0, 3), t10 = top.slice(0, 10);
+  const s3 = t3.reduce((a, b)=> a + b.val, 0), s10 = t10.reduce((a, b)=> a + b.val, 0);
+  li.push(`<b>头部集中</b>：TOP3（${t3.map(c=> `${c.n} ${fmtInt(c.val)}`).join('、')}）合计占 ${chLab} ${pct(s3 / (tot || 1))}，TOP10 占 ${pct(s10 / (tot || 1))}。`);
+
+  const wq = cos.filter(c=> c.qd != null);
+  const up = wq.filter(c=> c.qd > 0).sort((a, b)=> b.qd - a.qd);
+  const dn = wq.filter(c=> c.qd < 0).sort((a, b)=> a.qd - b.qd);
+  if (wq.length){
+    li.push(`<b>环比增减</b>：增员 ${up.length} 家、减员 ${dn.length} 家；增员最多 ${up.length ? up.slice(0, 2).map(c=> `${c.n} <b class="up">+${fmtInt(c.qd)}</b>`).join('、') : '—'}；减员最多 ${dn.length ? dn.slice(0, 2).map(c=> `${c.n} <b class="down">−${fmtInt(-c.qd)}</b>`).join('、') : '—'}。`);
+  }
+
+  const thr = Math.max(100, tot * 0.01);
+  const stab = cos.filter(c=> c.qp != null && c.yp != null && c.val >= thr && Math.abs(c.qp) <= 0.03 && Math.abs(c.yp) <= 0.08)
+    .sort((a, b)=> (Math.abs(a.qp) + Math.abs(a.yp)) - (Math.abs(b.qp) + Math.abs(b.yp)));
+  li.push(stab.length
+    ? `<b>人员最稳</b>（人力 ≥ ${fmtInt(thr)} 人、环比 ≤3% 且同比 ≤8%）：${stab.slice(0, 2).map(c=> `${c.n} ${signed(c.qp)}/${signed(c.yp)}`).join('、')}${stab.length > 2 ? ` 等 ${stab.length} 家` : ''}。`
+    : `<b>人员最稳</b>：本期无公司同时满足「人力 ≥ ${fmtInt(thr)} 人、环比 ≤3%、同比 ≤8%」。`);
+
+  const qn = +qk.slice(5) || (qi % 4 + 1);
+  const div = 3 * qn;
+  const yr = qk.slice(0, 4);
+  const i9 = (()=>{
+    const k = D.meta.months.indexOf(yr + '-' + String(qn * 3).padStart(2, '0'));
+    return k >= 0 ? k : D.meta.months.indexOf(yr + '-09');
+  })();
+  const premAll = ((((D.mkt || {})[CHN[ch]] || {}).c || [])[i9] || [])[2] || 0;
+  const mktCap = (premAll && tot) ? premAll / tot / div : null;
+  const premOf = c=>{
+    const arr = (((D.comp || {})[CHN[ch]] || {})[c.n] || []);
+    if (!arr.length) return 0;
+    const idx = arr[i9] ? i9 : arr.length - 1;
+    if ((D.meta.months[idx] || '').slice(0, 4) !== yr) return 0;
+    return (arr[idx] || [])[2] || 0;
+  };
+  const capRows = cos.map(c=>({n: c.n, val: c.val, cap: (premOf(c) && c.val) ? premOf(c) / c.val / div : null}))
+    .filter(r=> r.cap != null).sort((a, b)=> b.cap - a.cap);
+  const bigThr = Math.max(300, tot * 0.003);       // 最高/最低只看有人力规模的公司，避免 1–2 人的极端值
+  const mine = capRows.find(r=> r.n === MINE);
+  if (mktCap != null){
+    let s2 = `<b>人均产能</b>（新单规模、${chLab}）：市场 ${mktCap.toFixed(2)}`;
+    if (mine){
+      const gap = mine.cap - mktCap;
+      s2 += `、中信保诚 ${mine.cap.toFixed(2)}（<span class="${gap >= 0 ? 'up' : 'down'}">${gap >= 0 ? '+' : ''}${gap.toFixed(2)}</span>，第 ${capRows.indexOf(mine) + 1}/${capRows.length}）`;
+    }
+    const big = capRows.filter(r=> r.val >= bigThr);
+    const hi = big[0], lo = big[big.length - 1];
+    if (hi && lo && big.length > 2 && hi.n !== lo.n) s2 += `；最高 ${hi.n} ${hi.cap.toFixed(2)}、最低 ${lo.n} ${lo.cap.toFixed(2)}`;
+    li.push(s2 + ' 万元/人·月。');
+  }
+
+  el.innerHTML = li.map(x=> `<li>${x}</li>`).join('');
 }
 
 /* 人均产能：选公司 + 选渠道，市场合计恒为基线 */
