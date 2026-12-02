@@ -347,8 +347,11 @@
 
     <!-- 地市/结构 -->
     <div class="card sp3" style="min-height:368px">
-      <h2 id="structTitle">渠道结构</h2>
+      <h2><span id="structTitle">渠道结构</span>
+        <select id="selStructObj" style="width:118px; font-size:12px; padding:4px 6px; font-weight:400; margin-left:auto"></select>
+      </h2>
       <div class="body h300" id="cStruct"></div>
+      <div class="cap" id="structCap" style="min-height:0"></div>
     </div>
 
     <div class="card sp4" style="min-height:368px">
@@ -534,7 +537,7 @@ const METRICS = D.meta.metrics, CHANNELS = D.meta.channels;
 const CITIES = D.meta.cities, COMPANIES = D.meta.companies;
 
 const isNarrow = ()=> Math.min(window.innerWidth||9999, document.documentElement.clientWidth||9999) < 760;
-const S = { ch:'全渠道', region:'全省', mi:2, mode:'cum', mon:M, top:12, comp:'中信保诚',
+const S = { ch:'全渠道', region:'全省', mi:2, mode:'cum', mon:M, top:12, comp:'中信保诚', structComp:'',
             branch:'全市场', cmpSet:['中信保诚'], cmpTrend:'rank', hrsub:'', hrComp:'中信保诚', hrCity:'全省（20地市合计）', capM:'mg', capCity:'', capQ:'', capSet:['中信保诚'] };
 
 /* 口径：cum=年累累计（截至报告月）；mon=当月单月；sel=累计至指定月份（年初至该月） */
@@ -753,7 +756,7 @@ function renderRank(){
       }},
     grid:{left:92, right:74, top:16, bottom:14},
     xAxis:{type:'value', splitLine:{lineStyle:{color:'#EDF2F8'}}, axisLabel:{color:'#8494A6',fontSize:10}, max: v=> Math.ceil(v.max*1.22)},
-    yAxis:{type:'category', data:names, axisLine:{show:false}, axisTick:{show:false},
+    yAxis:{type:'category', data:names, triggerEvent:true, axisLine:{show:false}, axisTick:{show:false},
       axisLabel:{color:'#33475C',fontSize:11.5, margin:8,
         formatter: v=> v === MINE ? '{mine|'+v+'}' : v,
         rich:{ mine:{color:'#B93A2E', fontWeight:600, fontSize:11.5} }}},
@@ -769,41 +772,94 @@ function renderRank(){
          rich:{ mine:{color:'#B93A2E', fontWeight:600, fontSize:10.5}, nm:{color:'#6B7A8C', fontSize:10.5} }}},
     ]
   }, true);
+  chartRank.off('click');
+  chartRank.on('click', p=>{
+    /* 点柱体取 dataIndex；点左侧公司名（yAxis 标签）取 value */
+    const name = (p.componentType === 'yAxis' || p.targetType === 'axisLabel') ? p.value : names[p.dataIndex];
+    if (!name) return;
+    S.comp = name; S.structComp = name;
+    const sc = document.getElementById('selComp'); if (sc) sc.value = name;
+    const so = document.getElementById('selStructObj'); if (so) so.value = name;
+    update();
+  });
   document.getElementById('rankHint').innerHTML =
-    `按${METRICS[S.mi]}${modeTxt()}降序 · TOP${S.top} <span style="color:#B93A2E">红柱＝中信保诚</span>`;
+    `按${METRICS[S.mi]}${modeTxt()}降序 · TOP${S.top} <span style="color:#B93A2E">红柱＝中信保诚</span> · 点击联动结构`;
 }
 
 /* ---------- 结构 ---------- */
 let chartStruct;
+
+/* 取“渠道 + 对象（区域合计／某公司）”的 36 期序列；无该组合返回 null */
+function structRaw(ch, comp){
+  if (!comp){
+    if (S.region === '全省') return (D.mkt[ch] || {}).c || null;
+    return (D.city[ch] && D.city[ch][S.region]) || null;
+  }
+  if (S.region === '全省') return (D.comp[ch] && D.comp[ch][comp]) || null;
+  const m = D.cc && D.cc[ch] && D.cc[ch][S.region];
+  const o = m && m[comp];
+  if (!o) return null;
+  const full = Array.from({length: MONTHS.length}, ()=>[0,0,0,0,0,0]);
+  o.v.forEach((row,k)=>{ if (o.f + k < full.length) full[o.f + k] = row; });
+  return full;
+}
+
+/* 单期取值：累计口径直接取当期，当月口径取相邻两期之差 */
+function structVal(s, i, mi){
+  if (!s) return 0;
+  const a = (s[i] && s[i][mi]) || 0;
+  if (!isMon()) return a;
+  return a - (i % 12 === 0 ? 0 : ((s[i-1] && s[i-1][mi]) || 0));
+}
+
 function renderStruct(){
   chartStruct = chartStruct || echarts.init(document.getElementById('cStruct'));
   const ci = idxN();
-  let dataArr = [], title = '', hint = '';
-  if (S.ch === '全渠道'){
-    title = '渠道结构';
-    const total = CHANNELS.filter(c=>c!=='全渠道').reduce((a,c)=>a + (D.mkt[c].c[ci][S.mi]||0), 0);
-    dataArr = CHANNELS.filter(c=>c!=='全渠道').map(c=>({name:c.replace('渠道',''), value:+((D.mkt[c].c[ci][S.mi]||0)/10000).toFixed(2),
-      pct: total? ((D.mkt[c].c[ci][S.mi]||0)/total*100).toFixed(1):0}));
-    hint = '全省三渠道占比';
-  } else {
-    title = '保费结构';
-    const s = baseSeries();
-    const items = [{name:'新单期交', v: s.c[ci][3]}, {name:'新单趸交', v: s.c[ci][4]}, {name:'续期保费', v: s.c[ci][5]}];
-    const sum = items.reduce((a,b)=>a+b.v,0)||1;
-    dataArr = items.map(x=>({name:x.name, value:+(x.v/10000).toFixed(2), pct:(x.v/sum*100).toFixed(1)}));
-    hint = `${S.region} · ${S.ch} 保费构成${S.mode==='sel'?'（截至'+(S.mon||M)+'月）':''}`;
+
+  /* 对象下拉：本区域本渠道有规模的公司（按当前指标降序）；数据消失时回落区域合计 */
+  const selObj = document.getElementById('selStructObj');
+  const regLab = S.region === '全省' ? '区域合计' : S.region + '合计';
+  if (selObj){
+    const opts = rankList(ci).map(r=>r.name);
+    if (S.structComp && opts.indexOf(S.structComp) < 0) S.structComp = '';
+    selObj.innerHTML = `<option value="">${regLab}</option>` + opts.map(n=>`<option value="${n}">${n}</option>`).join('');
+    selObj.value = S.structComp;
   }
-  document.getElementById('structTitle').innerHTML = `${title} <span class="hint">${hint}</span>`;
+  const objName = S.structComp || regLab;
+
+  const title = S.ch === '全渠道' ? '渠道结构' : '保费结构';
+  let dataArr = [], sum = 0;
+  if (S.ch === '全渠道'){
+    const rows = CHANNELS.filter(c=>c !== '全渠道').map(c=>({name:c.replace('渠道',''), v:structVal(structRaw(c, S.structComp), ci, S.mi)}));
+    sum = rows.reduce((a,b)=>a + b.v, 0);
+    dataArr = rows.map(r=>({name:r.name, value:+(r.v/10000).toFixed(2), pct: sum ? (r.v/sum*100).toFixed(1) : '0.0'}));
+  } else {
+    const s = structRaw(S.ch, S.structComp);
+    const rows = [3,4,5].map((mi,k)=>({name:['新单期交','新单趸交','续期保费'][k], v:structVal(s, ci, mi)}));
+    sum = rows.reduce((a,b)=>a + b.v, 0);
+    dataArr = rows.map(r=>({name:r.name, value:+(r.v/10000).toFixed(2), pct: sum ? (r.v/sum*100).toFixed(1) : '0.0'}));
+  }
+
+  document.getElementById('structTitle').textContent = title;
+  const capEl = document.getElementById('structCap');
+  if (capEl) capEl.innerHTML = `${objName} · ${S.ch} · ${modeTxt()}口径 <span style="color:#8A97A6">（点击左侧排名条可切换）</span>`;
+
+  if (sum <= 0 || !dataArr.length){
+    chartStruct.clear();
+    chartStruct.setOption({title:{text:'该口径暂无数据', left:'center', top:'middle',
+      textStyle:{color:'#8494A6', fontSize:12, fontWeight:400}}}, true);
+    return;
+  }
   chartStruct.setOption({
     color:['#1F6FB2','#3AA6C9','#D9822B','#7C93AA'],
     tooltip:{trigger:'item', backgroundColor:'rgba(11,31,51,.92)', borderWidth:0, textStyle:{color:'#EAF3F9',fontSize:12},
-      formatter:p=>`${p.marker}${p.name}<br/>${p.value} 亿（${p.data.pct}%）`},
+      formatter:p=>`${p.marker}${objName} · ${p.name}<br/>${p.value} 亿（${p.data.pct}%）`},
     legend:{bottom:0, itemWidth:8, itemHeight:8, textStyle:{color:'#5B6B7C',fontSize:11}},
     series:[{
-      type:'pie', radius:['48%','70%'], center:['50%','44%'],
+      type:'pie', radius:['42%','62%'], center:['50%','43%'],
       itemStyle:{borderColor:'#fff', borderWidth:2},
-      label:{formatter:p=>`${p.data.pct}%`, color:'#33475C', fontSize:11, fontWeight:600},
-      labelLine:{length:8, length2:8, lineStyle:{color:'#C9D6E4'}},
+      label:{formatter:p=>`${p.data.pct}%`, color:'#33475C', fontSize:11, fontWeight:600, overflow:'none'},
+      labelLine:{length:6, length2:8, lineStyle:{color:'#C9D6E4'}},
       data: dataArr
     }]
   }, true);
@@ -2116,10 +2172,16 @@ function bindUI(){
   segCh.innerHTML = CHANNELS.map(c=>`<button data-ch="${c}" class="${c===S.ch?'on':''}">${c}</button>`).join('');
   segCh.querySelectorAll('button').forEach(b=> b.onclick = ()=>{
     segCh.querySelectorAll('button').forEach(x=>x.classList.remove('on'));
-    b.classList.add('on'); S.ch = b.dataset.ch; S.region='全省';
+    b.classList.add('on'); S.ch = b.dataset.ch; S.region='全省'; S.structComp='';
     document.getElementById('selRegion').value = '全省';
     update();
   });
+  // 结构卡对象（区域合计 / 某公司）
+  const selStructObj = document.getElementById('selStructObj');
+  if (selStructObj) selStructObj.onchange = ()=>{
+    S.structComp = selStructObj.value;
+    renderStruct();
+  };
   // 区域
   const selRegion = document.getElementById('selRegion');
   selRegion.innerHTML = `<option value="全省">全省（20地市合计）</option>` +
