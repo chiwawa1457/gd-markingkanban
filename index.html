@@ -252,6 +252,12 @@
     .card h2{font-size:12.5px;}
     header .meta{gap:8px;}
   }
+  @media (max-width:760px){
+    h2.h2dt{flex-wrap:wrap; row-gap:6px;}
+    h2.h2dt>.hint{order:3; flex:1 1 100%; margin-left:0;}
+    h2.h2dt>span:not(.hint){order:2;}
+    h2.h2dt #q{width:118px;}
+  }
   @media print{
     body{background:#fff;}
     .card, .kpi{break-inside:avoid; page-break-inside:avoid;}
@@ -423,8 +429,12 @@
 
     <!-- 明细表 -->
     <div class="card sp12">
-      <h2>全量明细 <span class="hint">年累口径 · 点击表头排序 · 点击公司名联动右上透视</span>
-        <input type="search" id="q" placeholder="搜索公司" style="width:180px; font-weight:400">
+      <h2 class="h2dt">全量明细 <span class="hint">年累口径 · 点击表头排序 · 点击公司名联动右上透视</span>
+        <span style="display:flex; align-items:center; gap:8px; flex-shrink:0">
+          <input type="search" id="q" placeholder="搜索公司" style="width:180px; font-weight:400">
+          <button id="btnXls" type="button" title="按当前渠道／区域／口径导出全量明细"
+            style="white-space:nowrap; font-weight:400; font-size:12px; padding:5px 11px; border:1px solid #C9D8E8; background:#F3F8FC; color:#12395C; border-radius:6px; cursor:pointer; font-family:inherit;">导出 Excel</button>
+        </span>
       </h2>
       <div class="tablewrap"><table id="tbl"></table></div>
     </div>
@@ -1507,7 +1517,7 @@ function renderCompare(){
 
 /* ---------- 明细表 ---------- */
 let sortKey = 'v', sortAsc = false;
-function renderTable(){
+function detailData(){
   const kw = (document.getElementById('q').value||'').trim();
   const ci = idxN(), py = idxPY();
   const totC = (baseSeries().c[ci][S.mi] || 1);
@@ -1543,6 +1553,11 @@ function renderTable(){
     if (typeof x === 'string') return sortAsc ? x.localeCompare(y,'zh') : y.localeCompare(x,'zh');
     return sortAsc ? x-y : y-x;
   });
+  return rows;
+}
+
+function renderTable(){
+  const rows = detailData();
 
   const head = ['排名','公司/地市','原保费','折标保费','新单规模','新单期交','趸交','续期','同比','份额'];
   const th = head.map((h,i)=>`<th>${h}${i>1&&i<8?' <span class="mini">亿</span>':(i===8?'':'')}</th>`).join('');
@@ -1574,6 +1589,229 @@ function renderTable(){
     };
   });
 }
+
+
+/* ---------- 全量明细：一键导出 Excel（前端直接打包 xlsx，无外部依赖） ---------- */
+function xEsc(v){
+  return String(v == null ? '' : v)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g,'');
+}
+function xCol(i){
+  let s = '', n = i + 1;
+  while (n > 0){ const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+  return s;
+}
+let XLS_CRCT = null;
+function xlsCrc(u8){
+  if (!XLS_CRCT){
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++){
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    XLS_CRCT = t;
+  }
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = XLS_CRCT[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+/* 按 store（不压缩）方式打包成 zip；xlsx 各部件都很小，体积可接受 */
+function xlsZip(files){
+  const enc = new TextEncoder();
+  const body = [], cen = [];
+  let off = 0;
+  const d = new Date();
+  const dt = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  const tm = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const p16 = (a, n, v)=>{ a[n] = v & 0xFF; a[n + 1] = (v >>> 8) & 0xFF; };
+  const p32 = (a, n, v)=>{ a[n] = v & 0xFF; a[n + 1] = (v >>> 8) & 0xFF; a[n + 2] = (v >>> 16) & 0xFF; a[n + 3] = (v >>> 24) & 0xFF; };
+  files.forEach(f=>{
+    const nb = enc.encode(f.name), data = f.data, crc = xlsCrc(data);
+    const lh = new Uint8Array(30 + nb.length);
+    lh[0] = 0x50; lh[1] = 0x4B; lh[2] = 0x03; lh[3] = 0x04;
+    p16(lh, 4, 20); p16(lh, 6, 0x0800); p16(lh, 8, 0);
+    p16(lh, 10, tm); p16(lh, 12, dt);
+    p32(lh, 14, crc); p32(lh, 18, data.length); p32(lh, 22, data.length);
+    p16(lh, 26, nb.length); p16(lh, 28, 0);
+    lh.set(nb, 30);
+    body.push(lh, data);
+    const ch = new Uint8Array(46 + nb.length);
+    ch[0] = 0x50; ch[1] = 0x4B; ch[2] = 0x01; ch[3] = 0x02;
+    p16(ch, 4, 20); p16(ch, 6, 20); p16(ch, 8, 0x0800); p16(ch, 10, 0);
+    p16(ch, 12, tm); p16(ch, 14, dt);
+    p32(ch, 16, crc); p32(ch, 20, data.length); p32(ch, 24, data.length);
+    p16(ch, 28, nb.length); p16(ch, 30, 0); p16(ch, 32, 0);
+    p16(ch, 34, 0); p16(ch, 36, 0); p32(ch, 38, 0); p32(ch, 42, off);
+    ch.set(nb, 46);
+    cen.push(ch);
+    off += lh.length + data.length;
+  });
+  const cdSize = cen.reduce((a, b)=> a + b.length, 0);
+  const eocd = new Uint8Array(22);
+  eocd[0] = 0x50; eocd[1] = 0x4B; eocd[2] = 0x05; eocd[3] = 0x06;
+  p16(eocd, 4, 0); p16(eocd, 6, 0);
+  p16(eocd, 8, files.length); p16(eocd, 10, files.length);
+  p32(eocd, 12, cdSize); p32(eocd, 16, off); p16(eocd, 20, 0);
+  return new Blob(body.concat(cen, [eocd]), {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+
+const XLS_STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
++ '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
++ '<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts>'
++ '<fonts count="5">'
++ '<font><sz val="10"/><name val="微软雅黑"/><family val="2"/><color rgb="FF1F2A37"/></font>'
++ '<font><b/><sz val="15"/><name val="微软雅黑"/><color rgb="FF12395C"/></font>'
++ '<font><sz val="9.5"/><name val="微软雅黑"/><color rgb="FF5B6B7C"/></font>'
++ '<font><b/><sz val="10.5"/><name val="微软雅黑"/><color rgb="FFFFFFFF"/></font>'
++ '<font><b/><sz val="10.5"/><name val="微软雅黑"/><color rgb="FF8E2418"/></font>'
++ '</fonts>'
++ '<fills count="5">'
++ '<fill><patternFill patternType="none"/></fill>'
++ '<fill><patternFill patternType="gray125"/></fill>'
++ '<fill><patternFill patternType="solid"><fgColor rgb="FF12395C"/><bgColor indexed="64"/></patternFill></fill>'
++ '<fill><patternFill patternType="solid"><fgColor rgb="FFF4F7FB"/><bgColor indexed="64"/></patternFill></fill>'
++ '<fill><patternFill patternType="solid"><fgColor rgb="FFFFD966"/><bgColor indexed="64"/></patternFill></fill>'
++ '</fills>'
++ '<borders count="2">'
++ '<border><left/><right/><top/><bottom/><diagonal/></border>'
++ '<border><left style="thin"><color rgb="FFDCE5EF"/></left><right style="thin"><color rgb="FFDCE5EF"/></right><top style="thin"><color rgb="FFDCE5EF"/></top><bottom style="thin"><color rgb="FFDCE5EF"/></bottom><diagonal/></border>'
++ '</borders>'
++ '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
++ '<cellXfs count="13">'
++ '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
++ '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
++ '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="0" fontId="4" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
++ '<xf numFmtId="164" fontId="0" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
++ '<xf numFmtId="164" fontId="4" fillId="4" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>'
++ '<xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="1" fontId="0" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '<xf numFmtId="1" fontId="4" fillId="4" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
++ '</cellXfs>'
++ '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
++ '</styleSheet>';
+
+function xlsSheetXml(rows){
+  const heads = ['排名','公司/地市', METRICS[0] + '（亿）', METRICS[1] + '（亿）', METRICS[2] + '（亿）',
+                 METRICS[3] + '（亿）', METRICS[4] + '（亿）', METRICS[5] + '（亿）', '同比', '份额'];
+  const regTxt = S.region === '全省' ? '全省（20 地市合计）' : S.region;
+  const objTxt = S.ch === '全渠道' ? '' : '';
+  const timeTxt = `${Y}年${M}月`;
+  const expTxt = new Date().toLocaleString('zh-CN', {hour12:false});
+
+  let sd = '';
+  sd += `<row r="1" ht="34" customHeight="1"><c r="A1" s="1" t="inlineStr"><is><t>${xEsc('广东省人身险市场 · 全量明细（' + S.ch + '）')}</t></is></c></row>`;
+  sd += `<row r="2" ht="20" customHeight="1"><c r="A2" s="2" t="inlineStr"><is><t>${xEsc(
+    '渠道：' + S.ch + '　｜　区域：' + regTxt + '　｜　时间：' + timeTxt + '（' + modeTxt() + '）　｜　单位：亿元')}</t></is></c></row>`;
+  sd += `<row r="3" ht="20" customHeight="1"><c r="A3" s="2" t="inlineStr"><is><t>${xEsc(
+    '指标：原保险保费 / 折标保费 / 新单规模 / 新单期交 / 新单趸交 / 续期保费 / 同比 / 市场份额　｜　当前排序：' + sortLabel())}</t></is></c></row>`;
+  sd += `<row r="4" ht="20" customHeight="1"><c r="A4" s="2" t="inlineStr"><is><t>${xEsc(
+    '数据来源：广东省保险行业协会《广东保险市场月报-' + Y + '年' + M + '月》　｜　导出时间：' + expTxt + '　｜　黄底＝中信保诚')}</t></is></c></row>`;
+  sd += `<row r="5" ht="8" customHeight="1"/>`;
+  sd += `<row r="6" ht="30" customHeight="1">` + heads.map((h, i)=>`<c r="${xCol(i)}6" s="3" t="inlineStr"><is><t>${xEsc(h)}</t></is></c>`).join('') + '</row>';
+
+  rows.forEach((r, i)=>{
+    const rr = 7 + i;
+    const mine = r.name === MINE;
+    const sRk = mine ? 12 : (i % 2 ? 11 : 10);
+    const sTx = mine ? 6 : (i % 2 ? 5 : 4);
+    const sNm = mine ? 9 : (i % 2 ? 8 : 7);
+    let row = `<row r="${rr}" ht="17" customHeight="1">`;
+    row += `<c r="A${rr}" s="${sRk}"><v>${r.trank}</v></c>`;
+    row += `<c r="B${rr}" s="${sTx}" t="inlineStr"><is><t>${xEsc(r.name)}</t></is></c>`;
+    for (let k = 0; k < 6; k++){
+      row += `<c r="${xCol(2 + k)}${rr}" s="${sNm}"><v>${(r.six[k] / 10000).toFixed(2)}</v></c>`;
+    }
+    row += `<c r="I${rr}" s="${sTx}" t="inlineStr"><is><t>${xEsc(isFinite(r.tyoy) ? signed(r.tyoy) : '—')}</t></is></c>`;
+    row += `<c r="J${rr}" s="${sTx}" t="inlineStr"><is><t>${xEsc(pct(r.tshare, 2))}</t></is></c>`;
+    row += '</row>';
+    sd += row;
+  });
+
+  const last = 6 + rows.length;
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+    + `<dimension ref="A1:J${last}"/>`
+    + '<sheetViews><sheetView tabSelected="1" workbookViewId="0">'
+    + '<pane ySplit="6" topLeftCell="A7" activePane="bottomLeft" state="frozen"/>'
+    + '<selection pane="bottomLeft" activeCell="A7" sqref="A7"/></sheetView></sheetViews>'
+    + '<sheetFormatPr defaultRowHeight="16.5"/>'
+    + '<cols><col min="1" max="1" width="6.5" customWidth="1"/><col min="2" max="2" width="17" customWidth="1"/>'
+    + '<col min="3" max="8" width="12.5" customWidth="1"/><col min="9" max="9" width="10" customWidth="1"/><col min="10" max="10" width="10" customWidth="1"/></cols>'
+    + `<sheetData>${sd}</sheetData>`
+    + `<autoFilter ref="A6:J${last}"/>`
+    + '<mergeCells count="4"><mergeCell ref="A1:J1"/><mergeCell ref="A2:J2"/><mergeCell ref="A3:J3"/><mergeCell ref="A4:J4"/></mergeCells>'
+    + '<pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.25" footer="0.25"/>'
+    + '</worksheet>';
+}
+function sortLabel(){
+  const names = {rank:'排名', name:'公司名称', p0:METRICS[0], p1:METRICS[1], p2:METRICS[2],
+    p3:METRICS[3], p4:METRICS[4], p5:METRICS[5], yoy:'同比', share:'份额', v:'规模'};
+  return (names[sortKey] || '规模') + (sortAsc ? '（升序）' : '（降序）');
+}
+function exportDetailXls(){
+  try{
+    const rows = detailData();
+    if (!rows.length){ alert('当前明细为空，没有可导出的数据'); return; }
+    const sheet = xlsSheetXml(rows);
+    const enc = new TextEncoder();
+    const ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+      + '</Types>';
+    const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>';
+    const wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      + '<workbookPr/>'
+      + '<sheets><sheet name="全量明细" sheetId="1" r:id="rId1"/></sheets>'
+      + '</workbook>';
+    const wbr = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+      + '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+      + '</Relationships>';
+    const blob = xlsZip([
+      {name:'[Content_Types].xml', data:enc.encode(ct)},
+      {name:'_rels/.rels', data:enc.encode(rels)},
+      {name:'xl/workbook.xml', data:enc.encode(wb)},
+      {name:'xl/_rels/workbook.xml.rels', data:enc.encode(wbr)},
+      {name:'xl/styles.xml', data:enc.encode(XLS_STYLES)},
+      {name:'xl/worksheets/sheet1.xml', data:enc.encode(sheet)}
+    ]);
+    const fname = '广东人身险市场_' + Y + '年' + M + '月_全量明细_' + S.ch + '_' + S.region + '.xlsx';
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = fname; a.style.display = 'none';
+    document.body.appendChild(a); a.click();
+    setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 2000);
+    const btn = document.getElementById('btnXls');
+    if (btn){
+      const t0 = btn.textContent;
+      btn.textContent = '已导出 ' + rows.length + ' 条';
+      btn.disabled = true;
+      setTimeout(()=>{ btn.textContent = t0; btn.disabled = false; }, 1800);
+    }
+  }catch(e){
+    alert('导出失败：' + e.message);
+  }
+}
+(function(){
+  const b = document.getElementById('btnXls');
+  if (b) b.onclick = exportDetailXls;
+})();
 
 /* ---------- 市场人力（季度） ---------- */
 const HRCH = ['合计','个险','银保','其他'];
