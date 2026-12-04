@@ -266,9 +266,81 @@
   }
   #branchTbl th,#branchTbl td{padding:7px 8px; font-size:12.5px;}
   .cap{font-size:11px; color:var(--muted); margin-top:6px; line-height:1.6;}
+
+  /* ---------- 访问密码（到期启用，构建时可关闭） ---------- */
+  html.gated body{overflow:hidden;}
+  html.gated header, html.gated .wrap{visibility:hidden;}
+  .gate{
+    position:fixed; inset:0; z-index:9999; display:none; align-items:center; justify-content:center;
+    padding:24px; background:linear-gradient(140deg,#0B1F33 0%,#123A5C 55%,#1B4A72 100%);
+  }
+  html.gated .gate{display:flex;}
+  .gate::after{
+    content:""; position:absolute; right:-120px; top:-140px; width:520px; height:520px; border-radius:50%;
+    background:radial-gradient(circle,rgba(58,166,201,.30),transparent 66%); pointer-events:none;
+  }
+  .gcard{
+    position:relative; z-index:2; width:100%; max-width:392px; background:#fff; border-radius:14px;
+    padding:30px 30px 22px; text-align:center; box-shadow:0 28px 60px rgba(4,16,28,.42);
+  }
+  .gicon{
+    width:44px; height:44px; margin:0 auto 14px; border-radius:50%; background:rgba(18,57,92,.08);
+    display:flex; align-items:center; justify-content:center;
+  }
+  .gicon svg{width:21px; height:21px; stroke:#12395C; fill:none; stroke-width:1.7;}
+  .gtitle{font-size:16px; font-weight:700; color:#0B1F33; letter-spacing:.3px;}
+  .gsub{margin-top:9px; font-size:12px; line-height:1.75; color:#6B7A8C;}
+  .gsub b{color:#12395C; font-weight:600;}
+  .gform{margin-top:20px; display:flex; flex-direction:column; gap:10px;}
+  .ginput{
+    width:100%; height:42px; border:1px solid #D6E0EB; border-radius:8px; padding:0 13px;
+    font-size:14px; font-family:inherit; color:#0B1F33; background:#F8FBFE; outline:none;
+    transition:border-color .16s, box-shadow .16s, background .16s; letter-spacing:1px;
+  }
+  .ginput::placeholder{color:#A7B4C2; letter-spacing:0;}
+  .ginput:focus{border-color:#1F6FB2; background:#fff; box-shadow:0 0 0 3px rgba(31,111,178,.12);}
+  .gbtn{
+    height:42px; border:0; border-radius:8px; color:#fff; font-size:14px; font-weight:600; letter-spacing:1px;
+    font-family:inherit; cursor:pointer; background:linear-gradient(100deg,#12395C,#1F6FB2); transition:filter .16s;
+  }
+  .gbtn:hover{filter:brightness(1.07);}
+  .gbtn:active{transform:translateY(1px);}
+  .gtip{margin-top:9px; min-height:16px; font-size:12px; color:#B93A2E;}
+  .gfoot{margin-top:16px; padding-top:13px; border-top:1px solid #EDF2F7; font-size:11px; color:#8A99A9; line-height:1.75;}
+  .gshake{animation:gshake .34s;}
+  @keyframes gshake{0%,100%{transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(4px)}}
+  @media (max-width:520px){
+    .gcard{padding:26px 20px 18px; border-radius:12px;}
+    .gtitle{font-size:15px;}
+  }
 </style>
 </head>
 <body>
+<script>
+/* 到期锁：在首屏绘制前判定，避免先闪一下看板内容 */
+(function(){
+  try{
+    var G = {"on": true, "from": "2027-05-31", "salt": "gd-kanban-gate-v1", "hash": "9b06889be20e8c0aeb8e22e984cefd4549d6ee0e091268461bcaec79bd55fdbe"};
+    window.__GATE__ = G;
+    if (G && G.on && Date.now() >= Date.parse(G.from)) document.documentElement.classList.add('gated');
+  }catch(e){}
+})();
+</script>
+<div class="gate" id="gate" role="dialog" aria-modal="true" aria-labelledby="gtitle">
+  <div class="gcard">
+    <div class="gicon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7"/><circle cx="12" cy="15.4" r="1.15" fill="#12395C" stroke="none"/></svg>
+    </div>
+    <div class="gtitle" id="gtitle">此看板已启用访问密码</div>
+    <div class="gsub">按数据管理要求，自 <b id="gdate">—</b> 起，本看板仅对授权人员开放。<br>请输入访问密码后查看。</div>
+    <form class="gform" id="gform" autocomplete="off">
+      <input class="ginput" id="gpwd" type="password" placeholder="请输入访问密码" autocomplete="new-password" spellcheck="false" autocapitalize="off" aria-label="访问密码">
+      <button class="gbtn" type="submit">进入看板</button>
+    </form>
+    <div class="gtip" id="gtip" role="status"></div>
+    <div class="gfoot">广东省分公司 办公室 · 黄志华 / James·ZH·Huang<br>数据截至 2026年10月</div>
+  </div>
+</div>
 <script>
 /* 旧浏览器兜底提示：IE / 360兼容模式 / 微信内置预览器等无法运行本看板 */
 (function(){
@@ -2492,8 +2564,87 @@ setInterval(()=>{
   upd();
 })();
 
-bindUI();
-update();
+/* ---------- 到期访问密码：校验通过后才开始渲染 ---------- */
+function __sha256(raw){
+  var str = unescape(encodeURIComponent(String(raw)));
+  function rr(v,a){ return (v>>>a)|(v<<(32-a)); }
+  var maxWord = Math.pow(2,32), result = '', words = [], bitLen = str.length * 8;
+  var hash = __sha256.h = __sha256.h || [], k = __sha256.k = __sha256.k || [];
+  var cnt = k.length, composite = {};
+  for (var cand = 2; cnt < 64; cand++){
+    if (!composite[cand]){
+      for (var t = 0; t < 313; t += cand) composite[t] = cand;
+      hash[cnt] = (Math.pow(cand, .5) * maxWord) | 0;
+      k[cnt++] = (Math.pow(cand, 1/3) * maxWord) | 0;
+    }
+  }
+  str += '\x80';
+  while (str.length % 64 - 56) str += '\x00';
+  for (var i = 0; i < str.length; i++){
+    var j = str.charCodeAt(i);
+    if (j >> 8) return '';
+    words[i >> 2] |= j << ((3 - i) % 4) * 8;
+  }
+  words[words.length] = (bitLen / maxWord) | 0;
+  words[words.length] = bitLen;
+  for (var j2 = 0; j2 < words.length;){
+    var w = words.slice(j2, j2 += 16), old = hash;
+    hash = hash.slice(0, 8);
+    for (var i2 = 0; i2 < 64; i2++){
+      var w15 = w[i2-15], w2 = w[i2-2], a = hash[0], e = hash[4];
+      var t1 = hash[7] + (rr(e,6)^rr(e,11)^rr(e,25)) + ((e & hash[5]) ^ (~e & hash[6])) + k[i2]
+             + (w[i2] = (i2 < 16) ? w[i2] : (w[i2-16]
+               + (rr(w15,7)^rr(w15,18)^(w15>>>3)) + w[i2-7]
+               + (rr(w2,17)^rr(w2,19)^(w2>>>10))) | 0);
+      var t2 = (rr(a,2)^rr(a,13)^rr(a,22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash = [(t1 + t2) | 0].concat(hash);
+      hash[4] = (hash[4] + t1) | 0;
+    }
+    for (var i3 = 0; i3 < 8; i3++) hash[i3] = (hash[i3] + old[i3]) | 0;
+  }
+  for (var i4 = 0; i4 < 8; i4++){
+    for (var j3 = 3; j3 + 1; j3--){
+      var b = (hash[i4] >> (j3 * 8)) & 255;
+      result += ((b < 16) ? 0 : '') + b.toString(16);
+    }
+  }
+  return result;
+}
+
+(function(){
+  var G = window.__GATE__ || {on:false};
+  var gate = document.getElementById('gate');
+  function fmt(s){
+    var p = String(s || '').split('-');
+    return (p[0]||'') + '年' + parseInt(p[1]||'1',10) + '月' + parseInt(p[2]||'1',10) + '日';
+  }
+  if (G.on && document.getElementById('gdate')) document.getElementById('gdate').textContent = fmt(G.from);
+  if (!document.documentElement.classList.contains('gated')){ bindUI(); update(); return; }
+
+  gate.hidden = false;
+  var pwd = document.getElementById('gpwd'), tip = document.getElementById('gtip'),
+      form = document.getElementById('gform'), card = gate.querySelector('.gcard');
+  setTimeout(function(){ try{ pwd.focus(); }catch(e){} }, 80);
+
+  form.addEventListener('submit', function(ev){
+    ev.preventDefault();
+    var v = pwd.value || '';
+    if (!v){ tip.textContent = '请输入密码'; return; }
+    if (__sha256(G.salt + '|' + v) === G.hash){
+      tip.textContent = '';
+      document.documentElement.classList.remove('gated');
+      if (gate.parentNode) gate.parentNode.removeChild(gate);
+      bindUI(); update();
+      setTimeout(function(){ if (window.__resizeAll) window.__resizeAll(); }, 150);
+    } else {
+      tip.textContent = '密码不正确，请重新输入';
+      pwd.value = '';
+      pwd.focus();
+      card.classList.add('gshake');
+      setTimeout(function(){ card.classList.remove('gshake'); }, 420);
+    }
+  });
+})();
 </script>
 </body>
 </html>
